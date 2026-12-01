@@ -16,7 +16,6 @@ async function refresh() {
 }
 refresh();
 setInterval(refresh, 60000);
-if (matchMedia('(prefers-reduced-motion: reduce)').matches) document.querySelector('.pulse').remove();
 
 // Interactive demo
 const shaking = new Set();

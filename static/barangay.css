@@ -1,0 +1,95 @@
+/* Textures: banig weave on section bands, corrugated rule under headings, film grain on the page. */
+main > .hero { display: block; margin: 0 calc(50% - 50vw); padding: 0; position: relative; }
+.hero-copy { position: relative; z-index: 2; padding: clamp(1.8rem, 4vw, 3.4rem) max(1.1rem, calc(50vw - 33rem)) 0; max-width: none; }
+.hero-copy h1 { max-width: 17ch; margin-top: .6rem; }
+.brgy { margin: 0; }
+.brgy svg { display: block; width: 100%; height: clamp(300px, 46vw, 620px); }
+.brgy figcaption { display: flex; flex-wrap: wrap; gap: .8rem 1.5rem; justify-content: space-between; align-items: center; margin: 0; padding: 1rem max(1.1rem, calc(50vw - 33rem)); background: #04100b; border-block: 1px solid var(--line); color: var(--ink); }
+.modes { display: flex; flex-wrap: wrap; gap: .5rem; }
+.modes button { background: #000; color: var(--sky); border-color: var(--blue); padding-inline: .9rem; }
+.modes button[aria-pressed=true] { background: var(--green); color: #000; border-color: var(--green); }
+.modes button:hover { border-color: #fff; }
+.sign { font: 700 13px Atkinson, sans-serif; fill: #000; }
+.sign.big { font-size: 17px; fill: #00ff66; }
+.win { fill: #ffd97a; transition: fill .6s; }
+.grain { pointer-events: none; }
+.ring { fill: none; stroke: #00ff66; stroke-width: 2; animation: ring 2s ease-out infinite; }
+.espnow path { fill: none; stroke: #00ff66; stroke-opacity: .5; stroke-width: 2.5; stroke-dasharray: 2 9; stroke-linecap: round; }
+.packets circle { fill: #fff; }
+.server { fill: #1ea7ff; animation: blink 1.4s steps(2) infinite; }
+.led { fill: #ff4b42; animation: blink 1s steps(2) infinite; }
+.cell { animation: blink 1.8s ease-in-out infinite; }
+.off, .kidlat, .apoy, .usok, .ulap, .ulan { opacity: 0; transition: opacity .5s; }
+.dahon { transform-box: fill-box; transform-origin: 50% 35%; animation: sway 4s ease-in-out infinite alternate; }
+.watawat { transform-box: fill-box; transform-origin: 0 50%; animation: wave 1.6s ease-in-out infinite alternate; }
+.banderitas { transform-origin: 400px 300px; animation: flap 2.6s ease-in-out infinite alternate; }
+.tricycle circle, .jeep circle { fill: #000; stroke: #a9c4b7; stroke-width: 4; }
+.ilaw { fill: #ffe9a8; fill-opacity: .18; }
+.tricycle { animation: drive 15s linear infinite; }
+.jeep { animation: drive2 21s linear -7s infinite; }
+.tao { animation: walk 34s linear infinite; }
+.aso { animation: walk 34s linear -1.3s infinite; }
+.baha { transform: translateY(580px); transition: transform 2.4s ease-in-out; }
+.baha path { animation: alon 4s linear infinite; }
+
+[data-mode=typhoon] .ulap, [data-mode=typhoon] .ulan { opacity: 1; }
+[data-mode=typhoon] .stars, [data-mode=typhoon] .buwan { opacity: 0; }
+[data-mode=typhoon] .baha { transform: translateY(458px); }
+[data-mode=typhoon] .kidlat { animation: flash 5s linear infinite; }
+[data-mode=typhoon] .dahon { animation-duration: .7s; }
+[data-mode=typhoon] .watawat, [data-mode=typhoon] .banderitas { animation-duration: .45s; }
+[data-mode=typhoon] .tricycle, [data-mode=typhoon] .jeep, [data-mode=typhoon] .tao, [data-mode=typhoon] .aso,
+[data-mode=quake] .tricycle, [data-mode=quake] .jeep, [data-mode=quake] .tao, [data-mode=quake] .aso { visibility: hidden; }
+[data-mode=typhoon] .win, [data-mode=quake] .win { fill: #1a231e; }
+[data-mode=typhoon] .off, [data-mode=quake] .off { opacity: 1; }
+[data-mode=typhoon] .cell, [data-mode=quake] .cell, [data-mode=typhoon] .led, [data-mode=quake] .led { animation: none; opacity: 0; }
+[data-mode=quake] .shake { animation: shake .16s linear 14; }
+[data-mode=fire] .apoy { opacity: 1; animation: lick .35s ease-in-out infinite alternate; transform-box: fill-box; transform-origin: 50% 100%; }
+[data-mode=fire] .usok { opacity: .7; animation: rise 2.6s linear infinite; }
+.ulan line { animation: fall .7s linear infinite; }
+.paused *, .paused { animation-play-state: paused !important; }
+
+main > section[data-slide]:not(.hero) { position: relative; margin: 0 calc(50% - 50vw) !important; padding: 4rem max(1.1rem, calc(50vw - 33rem)); background: #000; }
+main > section[data-slide]:nth-of-type(even) { background-color: #030a07;
+  background-image: repeating-linear-gradient(45deg, rgba(0,255,102,.045) 0 8px, transparent 8px 16px), repeating-linear-gradient(-45deg, rgba(30,167,255,.04) 0 8px, transparent 8px 16px); }
+main > section[data-slide]:nth-of-type(odd):not(.hero) { background-image: radial-gradient(rgba(0,255,102,.11) 1px, transparent 1.4px); background-size: 18px 18px; }
+main > section[data-slide] > h2::after { content: ""; display: block; width: 190px; height: 10px; margin-top: .7rem; background: repeating-linear-gradient(90deg, var(--green) 0 5px, #00692a 5px 8px, var(--blue) 8px 13px, #0a4a78 13px 16px); }
+.steps li, .big, .table { background: #020604; }
+.steps li { border: 1px solid var(--line); border-top: 3px solid var(--blue); padding: 1.2rem; }
+.big { padding: 1.1rem; }
+.table { padding: .4rem 1.2rem; border: 1px solid var(--line); }
+.steps svg { width: 56px; height: 56px; margin-bottom: .7rem; fill: none; stroke: var(--green); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.live { margin: 0 calc(50% - 50vw); padding-inline: max(1.4rem, calc(50vw - 33rem)); }
+footer { position: relative; }
+.presenting main > section.hero.current { display: block; padding: 0 0 4rem; }
+.presenting .brgy svg { height: 52vh; }
+
+@keyframes ring { from { r: 8px; opacity: 1; } to { r: 30px; opacity: 0; } }
+@keyframes blink { 50% { opacity: .3; } }
+@keyframes sway { from { transform: rotate(-3deg); } to { transform: rotate(5deg); } }
+@keyframes wave { from { transform: skewY(-5deg); } to { transform: skewY(6deg) scaleX(.94); } }
+@keyframes flap { from { transform: rotate(-.6deg); } to { transform: rotate(.8deg); } }
+@keyframes drive { from { transform: translate(-260px, 500px); } to { transform: translate(1300px, 500px); } }
+@keyframes drive2 { from { transform: translate(-360px, 548px); } to { transform: translate(1400px, 548px); } }
+@keyframes walk { from { transform: translate(-60px, 466px); } to { transform: translate(1260px, 466px); } }
+@keyframes alon { to { transform: translateX(-200px); } }
+@keyframes flash { 0%, 91%, 100% { opacity: 0; } 92%, 94% { opacity: .9; } 93% { opacity: .3; } }
+@keyframes shake { 25% { transform: translate(-7px, 2px); } 75% { transform: translate(7px, -2px); } }
+@keyframes lick { to { transform: scaleY(1.18) skewX(4deg); } }
+@keyframes rise { from { transform: translateY(16px); opacity: .7; } to { transform: translateY(-42px); opacity: 0; } }
+@keyframes fall { from { transform: translate(0, -120px); } to { transform: translate(-60px, 120px); } }
+@media (prefers-reduced-motion: reduce) { .brgy * { animation: none !important; transition: none !important; }
+  .tricycle { transform: translate(250px, 500px); } .jeep { transform: translate(700px, 548px); } .tao { transform: translate(600px, 466px); } .aso { transform: translate(640px, 466px); } }
+@media (max-width: 800px) { .brgy svg { height: 330px; } }
+@media (min-width: 801px) {
+  main > .hero { background: #000; }
+  .hero-copy { padding-top: 1.6rem; pointer-events: none; }
+  .hero-copy a, .hero-copy button { pointer-events: auto; }
+  .hero-copy > img { display: none; }
+  .hero-copy .actions { margin-bottom: 0; }
+  .brgy { margin-top: -10.5rem; }
+  .brgy .buwan { transform: translateY(40px); }
+}
+@media (max-width: 800px) { .hero-copy { padding-bottom: 1.2rem; } }
+.brgy svg { mask-image: linear-gradient(#0000, #000 22%); }
+.hero-copy p { color: #d3e6dc; }

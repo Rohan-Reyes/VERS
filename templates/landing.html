@@ -8,15 +8,7 @@
     <p>Enhancing local disaster resilience through hybrid LoRa and ESP-NOW IoT networks and AI risk assessment. A research project of Taguig Science High School.</p>
     <div class="actions"><a class="button" href="#try">Try the demo</a><a class="button outline" href="/overview">See current warnings</a><button type="button" id="present" class="secondary">Present</button></div>
   </div>
-  <svg class="mesh" viewBox="0 0 520 420" role="img" aria-labelledby="mesh-t">
-    <title id="mesh-t">Home nodes link to a gateway over ESP-NOW. The gateway links to a Raspberry Pi server over LoRa.</title>
-    <g class="near"><path d="M70 80L230 210M50 220L230 210M90 350L230 210M70 80L50 220L90 350"/></g>
-    <path class="far" d="M230 210C310 110 360 110 430 210"/>
-    <g class="pulse"><circle r="6"><animateMotion dur="2.4s" repeatCount="indefinite" path="M70 80L230 210C310 110 360 110 430 210"/></circle></g>
-    <g class="node"><circle cx="70" cy="80" r="17"/><circle cx="50" cy="220" r="17"/><circle cx="90" cy="350" r="17"/></g>
-    <g class="hub"><rect x="202" y="182" width="56" height="56" rx="12"/><rect x="396" y="176" width="70" height="70" rx="12"/></g>
-    <g class="tag"><text x="100" y="62">Home nodes</text><text x="185" y="272">Gateway</text><text x="392" y="280">Pi server</text><text class="g" x="172" y="126">ESP-NOW</text><text class="b" x="300" y="108">LoRa</text></g>
-  </svg>
+  {% include "_barangay.html" %}
 </section>
 
 <a class="live" id="live" href="/overview" data-level="unknown"><strong id="live-title">Checking rainfall warnings</strong><span id="live-text">Reading the latest bulletin</span></a>
@@ -29,10 +21,10 @@
 
 <section data-slide aria-labelledby="how"><h2 id="how">How a reading becomes a warning</h2>
   <ol class="steps">
-    <li><h3>Sense</h3><p>Nodes watch for smoke and gas, shaking, flood water, heat and movement.</p></li>
-    <li><h3>Cross-check</h3><p>An earthquake alert needs three nodes shaking within a minute. One bumped sensor is not enough.</p></li>
-    <li><h3>Relay</h3><p>The design uses ESP-NOW between nearby nodes and LoRa for the long hop to the server.</p></li>
-    <li><h3>Review</h3><p>The server scores the risk and drafts advice from the handbook. A person reviews it.</p></li>
+    <li><svg viewBox="0 0 56 56" aria-hidden="true"><path d="M28 6C18 20 14 26 14 34a14 14 0 0 0 28 0C42 26 38 20 28 6Z"/><path d="M28 46a8 8 0 0 1-8-8"/></svg><h3>Sense</h3><p>Nodes watch for smoke and gas, shaking, flood water, heat and movement.</p></li>
+    <li><svg viewBox="0 0 56 56" aria-hidden="true"><circle cx="12" cy="42" r="7"/><circle cx="44" cy="42" r="7"/><circle cx="28" cy="12" r="7"/><path d="M15 35L25 19M41 35L31 19M19 42H37"/></svg><h3>Cross-check</h3><p>An earthquake alert needs three nodes shaking within a minute. One bumped sensor is not enough.</p></li>
+    <li><svg viewBox="0 0 56 56" aria-hidden="true"><path d="M28 50V24M18 50H38M20 22a11 11 0 0 1 16 0M12 14a22 22 0 0 1 32 0"/></svg><h3>Relay</h3><p>The design uses ESP-NOW between nearby nodes and LoRa for the long hop to the server.</p></li>
+    <li><svg viewBox="0 0 56 56" aria-hidden="true"><path d="M12 6H36L46 16V50H12ZM20 30L26 36L38 22"/></svg><h3>Review</h3><p>The server scores the risk and drafts advice from the handbook. A person reviews it.</p></li>
   </ol>
 </section>
 
@@ -105,4 +97,4 @@
 </section>
 <div class="presenter"><button type="button" id="p-prev">Previous</button><span id="p-count"></span><button type="button" id="p-next">Next</button><button type="button" id="p-exit" class="secondary">Exit</button></div>
 {% endblock %}
-{% block script %}<link rel="stylesheet" href="/static/landing.css?v=1"><script src="/static/demo-rules.js?v=2" defer></script><script src="/static/landing.js?v=3" defer></script>{% endblock %}
+{% block script %}<link rel="stylesheet" href="/static/landing.css?v=1"><link rel="stylesheet" href="/static/barangay.css?v=1"><script src="/static/demo-rules.js?v=2" defer></script><script src="/static/landing.js?v=4" defer></script><script src="/static/barangay.js?v=1" defer></script>{% endblock %}
