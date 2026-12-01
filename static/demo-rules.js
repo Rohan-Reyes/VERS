@@ -1,7 +1,7 @@
 // The demo's copy of the server rules: calculate_risk(), the earthquake consensus in on_message()
 // and the handbook lookup in vers_advisory.py. Keep them in step.
 (function (root) {
-    const HANDBOOK = [[1, /fire|flame|smoke/], [2, /flood|water/], [3, /life form|intruder|occupancy/], [4, /gas|mq-2/], [5, /wind|weather|storm|typhoon/]];
+    const HANDBOOK = [[1, /fire|flame|smoke/], [2, /flood|water/], [3, /life form|intruder|occupancy/], [4, /gas|mq-2/], [5, /wind|weather|storm|typhoon/], [6, /earthquake/]];
 
     function assess(s, shaking) {
         let risk = 0;

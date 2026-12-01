@@ -25,7 +25,7 @@
     
     <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="/static/icon-180.png">
-    <link rel="stylesheet" href="/static/style.css?v=20261201b">
+    <link rel="stylesheet" href="/static/style.css?v=20261201c">
 </head>
 <body>
     <div id="toastContainer" style="position: fixed; top: 20px; left: 50%; transform: translateX(-50%); z-index: 9999; display: flex; flex-direction: column; gap: 10px; width: 320px; pointer-events: none;"></div>
@@ -217,8 +217,8 @@
                     <span class="sensor-value" id="socketStatus">Connecting... <span class="sensor-status status-warning"></span></span>
                 </div>
                 <div class="sensor-row">
-                    <span class="sensor-label">AI Engine</span>
-                    <span class="sensor-value">Active <span class="sensor-status status-ok"></span></span>
+                    <span class="sensor-label">Last advisory draft</span>
+                    <span class="sensor-value" id="aiEngineStatus">None yet</span>
                 </div>
                 <hr style="border: 0; border-top: 1px solid #1c3a2b; margin: 10px 0;">
                 <div class="sensor-row" style="align-items: center; justify-content: flex-start; gap: 8px;">
@@ -723,7 +723,7 @@
             setInterval(loadStats, 30000);
         }
     </script>
-    <script src="/static/app.js?v=20261201b"></script>
+    <script src="/static/app.js?v=20261201c"></script>
 
     <!-- Phone Access / Judge QR Code Modal -->
     <div id="phoneQrModal" style="display:none; position:fixed; z-index:99999; left:0; top:0; width:100%; height:100%; background:rgba(0,0,0,0.85); backdrop-filter:blur(8px); align-items:center; justify-content:center; touch-action:manipulation;">

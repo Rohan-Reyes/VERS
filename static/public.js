@@ -22,13 +22,15 @@ function render(data) {
     const top = LEVELS.find(level => data.rainfall[level].length);
     for (const level of LEVELS) {
         const areas = data.rainfall[level];
-        set('areas-' + level, areas.length ? areas.join('; ') : level === 'Advisory' ? 'VERS may miss advisories. Read the PAGASA bulletin.' : fresh ? 'No areas found' : 'Unknown, feed delayed');
+        set('areas-' + level, areas.length ? areas.join('; ') : fresh ? 'No areas found' : 'Unknown, feed delayed');
     }
     if (top) board(top.toLowerCase(), (top === 'Advisory' ? 'Rainfall advisory' : top + ' rainfall warning') + ' in effect',
         (fresh ? '' : 'This information is delayed. ') + 'Areas listed at this level: ' + data.rainfall[top].length + '.');
-    else if (fresh) board('none', 'No red, orange or yellow warning found', 'VERS may miss rainfall advisories, so read the PAGASA bulletin too. ' + CAVEAT);
+    else if (fresh) board('none', 'No rainfall warning found', 'VERS found none in the latest PAGASA NCR bulletin. ' + CAVEAT);
     else board('unknown', 'Rainfall warnings unavailable', 'VERS has not read a recent bulletin. Check PAGASA directly.');
 
+    set('bulletin', [data.bulletin.issued && 'Bulletin issued ' + time(data.bulletin.issued) + '.',
+        data.bulletin.unmatched.length && 'VERS could not place: ' + data.bulletin.unmatched.join('; ') + '.'].filter(Boolean).join(' '));
     $('cyclones').replaceChildren();
     for (const c of data.cyclones) add($('cyclones'), 'p', [c.name, c.level && c.level + ' alert', c.country].filter(Boolean).join(', '));
     if (!data.cyclones.length || !data.feeds.gdacs.fresh)
@@ -75,7 +77,8 @@ $('check').addEventListener('click', () => {
             if (!response.ok) return done(data.message || 'The check could not run. Wait a minute and try again.');
             const hit = data.warnings[0], fresh = data.feeds.pagasa.fresh;
             if (hit) done((fresh ? '' : 'The PAGASA feed is delayed, so this may be out of date. ') + hit.level + ' level at ' + hit.area + '. ' + hit.effect);
-            else done(fresh ? 'VERS found no red, orange or yellow warning for your location. An advisory may still apply, so read the PAGASA bulletin. ' + CAVEAT : 'VERS cannot confirm your area because the PAGASA feed is delayed. Check PAGASA directly.');
+            else if (fresh && !data.complete) done('VERS could not place every area in this bulletin, so it cannot rule out a warning for you. Read the PAGASA bulletin.');
+            else done(fresh ? 'VERS found no warning for your location. ' + CAVEAT : 'VERS cannot confirm your area because the PAGASA feed is delayed. Check PAGASA directly.');
         } catch { done('VERS cannot be reached. Check your connection and try again.'); }
     }, () => done('Location was not shared. Allow location access, or find your area in the list below.'), { timeout: 10000 });
 });

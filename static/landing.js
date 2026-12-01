@@ -10,7 +10,7 @@ async function refresh() {
         const top = ['Red', 'Orange', 'Yellow', 'Advisory'].find(level => data.rainfall[level].length);
         if (top) show(top.toLowerCase(), (top === 'Advisory' ? 'Rainfall advisory' : top + ' rainfall warning') + ' in effect',
             fresh ? 'See the affected areas' : 'This information is delayed. Check PAGASA.');
-        else if (fresh) show('none', 'No red, orange or yellow warning found', 'VERS may miss advisories. Read the bulletin too.');
+        else if (fresh) show('none', 'No rainfall warning found', 'See the bulletin details');
         else throw new Error('stale');
     } catch { show('unknown', 'Rainfall warnings unavailable', 'Check PAGASA directly.'); }
 }
@@ -20,7 +20,7 @@ if (matchMedia('(prefers-reduced-motion: reduce)').matches) document.querySelect
 
 // Interactive demo
 const shaking = new Set();
-const names = { 1: 'fire', 2: 'flood', 3: 'life form', 4: 'gas', 5: 'weather' };
+const names = { 1: 'fire', 2: 'flood', 3: 'life form', 4: 'gas', 5: 'weather', 6: 'earthquake' };
 const SCENES = {
     calm: { gas: 60, humidity: 65 }, fire: { gas: 340, humidity: 35, fire: true }, flood: { gas: 60, humidity: 90, flood: true },
     bump: { gas: 60, humidity: 65, shake: ['1'] }, quake: { gas: 60, humidity: 65, shake: ['1', '2', '3'] }, fault: { gas: 500, humidity: 65 },
@@ -40,7 +40,7 @@ function draw() {
     $('d-found').textContent = r.found.join(', ') || 'Nothing detected';
     $('d-count').textContent = shaking.size + ' of 3 nodes shaking';
     $('d-hand').textContent = !r.alert ? 'No draft needed'
-        : r.sections.length ? 'Draft for an operator, using handbook section ' + r.sections.map(n => n + ' (' + names[n] + ')').join(', ')
+        : r.sections.length ? 'Draft for an operator, using guidance on ' + r.sections.map(n => names[n]).join(', ')
         : r.faulty ? 'Asks the operator to verify the sensor' : 'No matching handbook section. The operator decides.';
     document.querySelectorAll('[data-node]').forEach(el => {
         const on = shaking.has(el.dataset.node);

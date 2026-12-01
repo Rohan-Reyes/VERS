@@ -3,6 +3,7 @@
 import time
 from datetime import datetime, timezone
 
+import vers_bulletin
 from flask import jsonify, render_template, request
 
 FRESH_SECONDS = 720
@@ -40,7 +41,8 @@ def register(app, warnings, feed_updates, db_connect):
             last = feed_updates.get(name)
             feeds[name] = {
                 "updated": datetime.fromtimestamp(last, timezone.utc).isoformat() if last else None,
-                "fresh": bool(last and time.time() - last < FRESH_SECONDS),
+                "fresh": bool(last and time.time() - last < FRESH_SECONDS
+                              and (name != "pagasa" or vers_bulletin.trustworthy())),
             }
         return feeds
 
@@ -81,6 +83,7 @@ def register(app, warnings, feed_updates, db_connect):
             conn.close()
         return jsonify({
             "feeds": feed_state(),
+            "bulletin": {k: vers_bulletin.INFO[k] for k in ("issued", "unmatched")},
             "rainfall": groups,
             "cyclones": list(cyclones.values()),
             "suspension": dict(zip(("level", "scope", "reason", "issued_by", "timestamp"), suspension)) if suspension else None,
@@ -99,7 +102,7 @@ def register(app, warnings, feed_updates, db_connect):
         hits = [rainfall(f) for f in (warnings.get("pagasa") or {}).get("features", [])
                 if contains(f.get("geometry"), lon, lat)]
         hits.sort(key=lambda hit: LEVELS.index(hit["level"]) if hit["level"] in LEVELS else len(LEVELS))
-        return jsonify({"feeds": feed_state(), "warnings": hits})
+        return jsonify({"feeds": feed_state(), "warnings": hits, "complete": not vers_bulletin.INFO["unmatched"]})
 
     app.add_url_rule("/api/public/summary", "public_summary", public_summary)
     app.add_url_rule("/api/public/area-check", "public_area_check", public_area_check, methods=["POST"])

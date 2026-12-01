@@ -223,6 +223,8 @@ const OWM_API_KEY = "__OWM_API_KEY__";
             const match = data.analysis.match(/^\[(.*?)\] ([\s\S]*)$/);
             const source = match ? match[1] : 'VERS';
             const draft = match ? match[2] : data.analysis;
+            const aiStatus = document.getElementById('aiEngineStatus');
+            if (aiStatus) aiStatus.textContent = source;
             const device = escapeVersHtml(data.device_id);
             const references = escapeVersHtml((data.references || []).join(' · ')) || 'No matching protocol';
             const htmlContent = `
@@ -1377,7 +1379,7 @@ const OWM_API_KEY = "__OWM_API_KEY__";
                         const div = document.createElement('div');
                         div.className = 'alert-entry';
                         div.style.borderLeftColor = '#1ea7ff';
-                        div.innerHTML = `<div class="alert-text"><strong>🔵 RAINFALL ADVISORY (HABAGAT)</strong><br>Light to moderate with occasional heavy rains.<br><span style="color:#80deea; font-size:12px;">Affected: ${groupedLevels["Advisory"].join(', ')}</span></div>`;
+                        div.innerHTML = `<div class="alert-text"><strong>🔵 RAINFALL ADVISORY</strong><br>Light to moderate with occasional heavy rains.<br><span style="color:#80deea; font-size:12px;">Affected: ${groupedLevels["Advisory"].join(', ')}</span></div>`;
                         monList.appendChild(div);
                     }
                 }

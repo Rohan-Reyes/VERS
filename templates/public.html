@@ -22,13 +22,13 @@
     <li class="band {{ name|lower }}"><strong>{{ name }}</strong><span class="rain">{{ rain }}<br>{{ effect }}</span><span id="areas-{{ name }}">Checking</span></li>
     {% endfor %}
   </ul>
-  <p class="note">Covers the areas in PAGASA's NCR regional bulletin.</p>
+  <p class="note">Covers the areas in PAGASA's NCR regional bulletin. <span id="bulletin"></span></p>
 </section>
 
 <div class="columns">
   <section aria-labelledby="cyc-h"><h2 id="cyc-h">Tropical cyclones</h2><div id="cyclones"><p>Checking GDACS.</p></div><a href="https://www.gdacs.org/">Open GDACS</a></section>
   <section aria-labelledby="cls-h"><h2 id="cls-h">Class suspensions</h2><div id="suspension"><p>Checking for an announcement.</p></div></section>
-  <section aria-labelledby="eq-h" id="quake-section" hidden><h2 id="eq-h">Earthquakes recorded, last 30 days</h2><ul id="quakes" class="plain"></ul><a href="https://earthquake.phivolcs.dost.gov.ph/">Open PHIVOLCS</a></section>
+  <section aria-labelledby="eq-h" id="quake-section" hidden><h2 id="eq-h">Earthquakes, last 30 days (USGS)</h2><ul id="quakes" class="plain"></ul><a href="https://earthquake.phivolcs.dost.gov.ph/">Open PHIVOLCS</a></section>
 </div>
 
 <section aria-labelledby="src-h"><h2 id="src-h">Source status</h2>
@@ -38,4 +38,4 @@
   </dl>
 </section>
 {% endblock %}
-{% block script %}<script src="/static/public.js?v=3" defer></script>{% endblock %}
+{% block script %}<script src="/static/public.js?v=4" defer></script>{% endblock %}

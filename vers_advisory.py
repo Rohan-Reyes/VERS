@@ -21,6 +21,11 @@ def retrieve(handbook, hazards, is_faulty):
         number, heading, section = match.groups()
         if re.search(TERMS[int(number)], incident):
             references.append((f"VERS Handbook §{number} · {heading}", section.strip()))
+    if "earthquake" in incident:
+        references.append(("Earthquake guidance (duck, cover, hold)",
+                           "While shaking: duck, cover and hold. When it stops: leave calmly, go to open ground, "
+                           "expect aftershocks and stay out of damaged buildings. "
+                           "Near the coast after strong shaking, move to higher ground."))
     if is_faulty:
         references.append(("VERS · Sensor verification",
                            "Ask the operator to verify the reading independently and follow the site's maintenance procedure."))
