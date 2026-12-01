@@ -1,19 +1,21 @@
+@font-face { font-family: Atkinson; src: url(fonts/atkinson-400.woff2) format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: Atkinson; src: url(fonts/atkinson-700.woff2) format("woff2"); font-weight: 700; font-display: swap; }
 /* VERS System Premium Design System - Gotham Aesthetic */
 :root {
-    --bg-dark: #0a0e11;
+    --bg-dark: #000000;
     --bg-gradient: none;
-    --card-bg: #11181d;
-    --card-border: #223038;
-    --card-hover-border: #354a55;
+    --card-bg: #060b09;
+    --card-border: #1c3a2b;
+    --card-hover-border: #2d6147;
     --primary: #00ff66;
     --primary-hover: #00cc55;
-    --accent: #00bcd4;
-    --accent-hover: #008ba3;
+    --accent: #1ea7ff;
+    --accent-hover: #0a84d8;
     --danger: #ff4757;
     --warning: #ffa502;
-    --text-main: #f0f4f8;
-    --text-muted: #a3b8c2;
-    --font-main: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    --text-main: #f2fff7;
+    --text-muted: #b5cfc2;
+    --font-main: Atkinson, 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
 }
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -32,7 +34,7 @@ body {
 /* Topbar */
 #topbar { 
     display: flex; align-items: center; justify-content: space-between; 
-    padding: 10px 24px; background: #0a0e11; 
+    padding: 10px 24px; background: #000000; 
     border-bottom: 1px solid var(--card-border); 
     z-index: 100;
 }
@@ -77,8 +79,8 @@ body {
 .btn-gray { background: transparent; color: var(--text-main); border-color: var(--card-border); }
 .btn-gray:hover { background: var(--card-border); color: #fff; }
 
-.btn-purple { background: transparent; color: #9b59b6; border-color: #9b59b6; }
-.btn-purple:hover { background: #9b59b6; color: #fff; }
+.btn-purple { background: transparent; color: #62c4ff; border-color: #62c4ff; }
+.btn-purple:hover { background: #62c4ff; color: #fff; }
 
 .btn-blue { background: transparent; color: #3498db; border-color: #3498db; }
 .btn-blue:hover { background: #3498db; color: #fff; }
@@ -87,7 +89,7 @@ body {
 #container { display: flex; flex: 1; gap: 16px; padding: 16px; overflow: hidden; }
 #leftpanel, #rightpanel { width: 320px; display: flex; flex-direction: column; gap: 16px; overflow-y: auto; padding-right: 2px; }
 #mapwrap { flex: 1; display: flex; flex-direction: column; position: relative; border-radius: 4px; overflow: hidden; border: 1px solid var(--card-border); }
-#map { width: 100%; height: 100%; z-index: 1; background: #0a0e11; }
+#map { width: 100%; height: 100%; z-index: 1; background: #000000; }
 
 /* Map Tile Dark Filter - Removed for Performance, but keeping for other elements if needed */
 /* Removed CSS map filter as per critique */
@@ -132,7 +134,7 @@ body {
 
 /* Inputs and Selects */
 input[type="text"], input[type="number"], select, textarea {
-    background: #0a0e11; border: 1px solid var(--card-border);
+    background: #000000; border: 1px solid var(--card-border);
     color: var(--text-main); border-radius: 4px; padding: 8px 12px;
     font-size: 13px; font-family: var(--font-main); outline: none; transition: border-color 0.2s;
 }
@@ -145,11 +147,11 @@ input[type="text"]:focus, input[type="number"]:focus, select:focus, textarea:foc
 .settings-modal.active { display: flex; opacity: 1; pointer-events: auto; }
 .settings-content { background: var(--card-bg); border: 1px solid var(--card-border); border-radius: 4px; width: 90%; max-width: 520px; max-height: 85vh; overflow-y: auto; box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
 .stab { flex: 1; padding: 12px 10px; background: none; border: none; border-bottom: 2px solid transparent; color: var(--text-muted); font-size: 12px; cursor: pointer; transition: all .2s; font-weight: 600; letter-spacing: 0.5px; text-transform: uppercase; }
-.stab:hover { color: var(--text-main); background: #1a242a; }
-.stab.active { color: var(--primary); border-bottom-color: var(--primary); background: #1a242a; }
+.stab:hover { color: var(--text-main); background: #0b1a13; }
+.stab.active { color: var(--primary); border-bottom-color: var(--primary); background: #0b1a13; }
 .setting-item { margin-bottom: 16px; display: flex; flex-direction: column; }
 .setting-item label { display: block; color: var(--text-muted); font-size: 12px; margin-bottom: 6px; text-transform: uppercase; font-weight: 600; letter-spacing: 0.5px; }
-.button-group { display: flex; gap: 12px; justify-content: flex-end; padding: 16px 20px; background: #0a0e11; border-top: 1px solid var(--card-border); }
+.button-group { display: flex; gap: 12px; justify-content: flex-end; padding: 16px 20px; background: #000000; border-top: 1px solid var(--card-border); }
 
 /* Quick Links & Dropdown System */
 .ql-dropdown { position: relative; display: inline-flex; vertical-align: middle; }
@@ -162,7 +164,7 @@ input[type="text"]:focus, input[type="number"]:focus, select:focus, textarea:foc
 .ql-dropdown-menu.open { display: block; }
 .ql-link { display: flex; align-items: center; gap: 10px; padding: 10px 14px; color: var(--text-main); text-decoration: none; font-size: 13px; font-weight: 500; transition: all 0.2s; }
 .ql-link:hover { background: var(--card-border); color: var(--text-main); }
-.ql-section { padding: 8px 14px; color: var(--text-muted); font-size: 12px; text-transform: uppercase; letter-spacing: 1px; font-weight: 700; border-top: 1px solid var(--card-border); background: #0a0e11; }
+.ql-section { padding: 8px 14px; color: var(--text-muted); font-size: 12px; text-transform: uppercase; letter-spacing: 1px; font-weight: 700; border-top: 1px solid var(--card-border); background: #000000; }
 .ql-section:first-child { border-top: none; }
 
 /* Turn Panel Directions */
@@ -302,7 +304,7 @@ input[type="text"]:focus, input[type="number"]:focus, select:focus, textarea:foc
         width: 100%;
         max-height: 78vh;
         max-height: 78dvh;
-        background: #0d1419;
+        background: #040807;
         border: 1px solid var(--card-border);
         border-top: 2px solid var(--primary);
         border-radius: 16px 16px 0 0;
@@ -333,7 +335,7 @@ input[type="text"]:focus, input[type="number"]:focus, select:focus, textarea:foc
         border-bottom: 1px solid var(--card-border);
         position: sticky;
         top: -14px;
-        background: #0d1419;
+        background: #040807;
         z-index: 10;
         margin: -4px -4px 6px -4px;
         padding: 4px 4px 8px 4px;
@@ -378,7 +380,7 @@ input[type="text"]:focus, input[type="number"]:focus, select:focus, textarea:foc
         left: 0;
         right: 0;
         height: 60px;
-        background: #070b0e;
+        background: #000000;
         border-top: 1px solid var(--card-border);
         z-index: 2600;
         justify-content: space-around;
@@ -468,6 +470,46 @@ img.leaflet-tile.google-dark-tiles {
 
 /* Deep onyx canvas background for smooth tile transitions */
 .leaflet-container {
-    background-color: #070b0e !important;
+    background-color: #000000 !important;
 }
 
+
+.advisory-draft {
+    display: grid;
+    gap: .45rem;
+    width: 100%;
+    padding: .75rem;
+    background: #04121d;
+    border-left: 3px solid #e9b66f;
+    border-radius: .35rem;
+}
+.advisory-draft small { color: #b9cbd4; line-height: 1.4; }
+.advisory-draft textarea {
+    min-height: 5rem;
+    width: 100%;
+    padding: .5rem;
+    color: #f1f6f8;
+    background: #000000;
+    border: 1px solid #52717d;
+    border-radius: .3rem;
+    font: inherit;
+    resize: vertical;
+}
+.advisory-draft button { justify-self: end; min-height: 36px; }
+
+.btn, .stab, .mobile-nav-btn { font-family: inherit; }
+#topbar { border-bottom: 1px solid #00ff66; }
+#topbar h1 { color: #00ff66; }
+.card h3 { text-shadow: none; }
+:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+@media (min-width: 901px) { #topbar { gap: 16px; } #topbar h1, .timestamp, #connBanner { font-size: 13px; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+@media (min-width: 901px) {
+  #topbar { flex-wrap: wrap; row-gap: 8px; padding-inline: 16px; }
+  #topbar .btn { text-transform: none; padding: 0 10px; letter-spacing: 0; }
+  #topbar h1, .topbar-center, .topbar-right { flex: 0 1 auto; }
+  #topbar h1, .timestamp, #connBanner { white-space: nowrap; }
+  .topbar-right { margin-left: auto; }
+}
+.leaflet-bar a, .leaflet-control-layers { background-color: #060b09 !important; color: #00ff66 !important; border-color: #1c3a2b !important; }
+.leaflet-draw-toolbar a, .leaflet-control-layers-toggle { filter: invert(1) hue-rotate(180deg); background-color: #f4f9f6 !important; }

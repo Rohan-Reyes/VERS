@@ -17,7 +17,7 @@ This guide walks through every step required to deploy VERS on a Raspberry Pi, f
 - [6 — Gmail App Password Setup](#6--gmail-app-password-setup)
 - [7 — Running the Application](#7--running-the-application)
 - [8 — Systemd Services (Production)](#8--systemd-services-production)
-- [9 — Cloudflare Quick Tunnel (Remote Access)](#9--cloudflare-quick-tunnel-remote-access)
+- [9 — Public Cloudflare Tunnel](#9--public-cloudflare-tunnel)
 - [10 — Offline Map Tiles](#10--offline-map-tiles)
 - [11 — Network Architecture](#11--network-architecture)
 - [12 — Security Hardening](#12--security-hardening)
@@ -400,45 +400,39 @@ graph LR
 
 ---
 
-## 9 — Cloudflare Quick Tunnel (Remote Access)
+## 9 — Public Cloudflare Tunnel
 
-Cloudflare Quick Tunnels expose the local Flask server to the internet without port forwarding or a static IP.
+The Pi at this deployment serves the public VERS overview and incident form at
+`https://vers.aten-systems.site`. The dedicated Cloudflare Tunnel targets nginx
+on `127.0.0.1:8795`. nginx forwards the public pages, feed status, report
+submission, and their assets to the VERS app on `127.0.0.1:5000`. It applies
+request limits to report submission.
 
-### 9.1 — Install `cloudflared`
+Open `http://127.0.0.1:5000` for the operator dashboard on the Pi. For remote
+operator access, forward port 5000 over SSH to the Pi and open that address
+in your browser. Sign in with the operator password in the private settings
+file. The dashboard includes sensor telemetry, the report inbox, and dispatch.
+
+### Service checks
 
 ```bash
-# Download the latest cloudflared binary for ARM (Raspberry Pi)
-curl -L https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-arm64 \
-  -o /usr/local/bin/cloudflared
-
-sudo chmod +x /usr/local/bin/cloudflared
-
-# Verify installation
-cloudflared --version
+sudo systemctl is-enabled vers vers-tunnel
+sudo systemctl is-active vers vers-tunnel nginx
+sudo journalctl -u vers -u vers-tunnel -n 50
+curl -fsS http://127.0.0.1:20248/ready
+curl -fsS https://vers.aten-systems.site/api/public/status
 ```
 
-> [!NOTE]
-> For 32-bit Raspberry Pi OS, use `cloudflared-linux-arm` instead of `cloudflared-linux-arm64`.
+The tunnel reads `/etc/vers/tunnel-token` through a systemd credential. VERS
+reads its Workers AI credential from `/etc/vers/workers-ai` and its account ID
+from the `vers.service` deployment drop-in. To rotate the AI credential, install
+a token scoped to Workers AI on that account in the same root-owned file
+with mode `0600`, then restart `vers`. The tunnel uses its own credential.
 
-### 9.2 — How It Works
-
-1. `start_tunnel.sh` launches `cloudflared` in quick-tunnel mode, pointing to `localhost:5000`
-2. Cloudflare assigns a random `*.trycloudflare.com` subdomain
-3. The script captures the generated URL
-4. `send_tunnel_email.py` emails the URL to the configured operator address
-
-### 9.3 — Systemd Service
-
-A `cloudflared-tunnel.service` unit runs the tunnel automatically after VERS starts. It depends on `vers.service` to ensure the Flask app is ready before the tunnel opens.
-
-### 9.4 — Important Notes
-
-| Consideration | Details |
-|---|---|
-| **Ephemeral URLs** | The tunnel URL changes on every restart — check your email for the latest link |
-| **HTTPS** | TLS termination is handled by Cloudflare's edge network; no local SSL certificates needed |
-| **No authentication** | The tunnel exposes the dashboard publicly; rely on `dashboard_password` for access control |
-| **Latency** | Expect slightly higher latency than direct LAN access due to Cloudflare routing |
+VERS retrieves relevant handbook sections by incident category and passes
+those excerpts, hazard categories, and risk score to Workers AI. Generated
+drafts include handbook references for operator review. If inference is
+unavailable, the dashboard can show the retrieved references for manual review.
 
 ---
 
@@ -477,7 +471,8 @@ graph TB
         Browser["Web Dashboard<br/>(Browser)"]
     end
 
-    CF -- "Quick Tunnel" --> Flask
+    CF -- "Named Tunnel" --> Proxy["nginx public routes"]
+    Proxy --> Flask
     Browser -- "HTTP/WebSocket" --> Flask
     Flask <-- "Pub/Sub" --> MQTT
     Sim -- "Publish sensor data" --> MQTT
@@ -487,9 +482,9 @@ graph TB
 
 **Key points:**
 
-- Flask binds to `0.0.0.0:5000`, making it accessible to all devices on the local network
+- Flask binds to `127.0.0.1:5000` by default
 - HTTPS is handled entirely by Cloudflare's edge — no local SSL certificates are configured
-- No reverse proxy (nginx) is used for VERS; nginx on the Pi routes to a separate application
+- nginx on `127.0.0.1:8795` serves the public routes over the named tunnel
 - MQTT communication stays on localhost (`127.0.0.1:1883`)
 
 ---
@@ -565,7 +560,7 @@ sudo systemctl restart mosquitto
 sudo systemctl restart vers
 sudo systemctl restart vers-simulator
 # If using Cloudflare tunnel:
-sudo systemctl restart cloudflared-tunnel
+sudo systemctl restart vers-tunnel
 ```
 
 ---

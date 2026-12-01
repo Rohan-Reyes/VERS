@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VERS operator sign-in</title><link rel="icon" href="/static/icon.svg" type="image/svg+xml"><link rel="stylesheet" href="/static/public.css?v=3"></head>
+<body><main class="form-wrap login"><img src="/static/icon.svg" width="72" height="72" alt=""><h1>Operator sign-in</h1>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+<form method="POST">
+<label for="u">Username</label><input id="u" type="text" name="username" autocomplete="username" required autofocus>
+<label for="p">Password</label><input id="p" type="password" name="password" autocomplete="current-password" required>
+<button type="submit">Sign in</button>
+</form></main></body></html>

@@ -1,0 +1,108 @@
+{% extends "public_base.html" %}
+{% block title %}VERS: Versatile Emergency Response System{% endblock %}
+{% block main %}
+<section class="hero" data-slide>
+  <div class="hero-copy">
+    <img src="/static/icon.svg" width="72" height="72" alt="">
+    <h1>Built to keep reporting when the network goes down.</h1>
+    <p>Enhancing local disaster resilience through hybrid LoRa and ESP-NOW IoT networks and AI risk assessment. A research project of Taguig Science High School.</p>
+    <div class="actions"><a class="button" href="#try">Try the demo</a><a class="button outline" href="/overview">See current warnings</a><button type="button" id="present" class="secondary">Present</button></div>
+  </div>
+  <svg class="mesh" viewBox="0 0 520 420" role="img" aria-labelledby="mesh-t">
+    <title id="mesh-t">Home nodes link to a gateway over ESP-NOW. The gateway links to a Raspberry Pi server over LoRa.</title>
+    <g class="near"><path d="M70 80L230 210M50 220L230 210M90 350L230 210M70 80L50 220L90 350"/></g>
+    <path class="far" d="M230 210C310 110 360 110 430 210"/>
+    <g class="pulse"><circle r="6"><animateMotion dur="2.4s" repeatCount="indefinite" path="M70 80L230 210C310 110 360 110 430 210"/></circle></g>
+    <g class="node"><circle cx="70" cy="80" r="17"/><circle cx="50" cy="220" r="17"/><circle cx="90" cy="350" r="17"/></g>
+    <g class="hub"><rect x="202" y="182" width="56" height="56" rx="12"/><rect x="396" y="176" width="70" height="70" rx="12"/></g>
+    <g class="tag"><text x="100" y="62">Home nodes</text><text x="185" y="272">Gateway</text><text x="392" y="280">Pi server</text><text class="g" x="172" y="126">ESP-NOW</text><text class="b" x="300" y="108">LoRa</text></g>
+  </svg>
+</section>
+
+<a class="live" id="live" href="/overview" data-level="unknown"><strong id="live-title">Checking rainfall warnings</strong><span id="live-text">Reading the latest bulletin</span></a>
+
+<section data-slide aria-labelledby="why"><h2 id="why">The problem</h2>
+  <div class="two"><p class="big">Monitoring that depends on one router or cell tower goes dark when that point loses power.</p>
+  <p class="big">A single noisy sensor can raise false alarms, and people stop trusting alerts that are often wrong.</p></div>
+  <p>The study asks whether a local network of sensor nodes can keep sending readings during an outage, and whether cross-checking sensors can separate real hazards from noise.</p>
+</section>
+
+<section data-slide aria-labelledby="how"><h2 id="how">How a reading becomes a warning</h2>
+  <ol class="steps">
+    <li><h3>Sense</h3><p>Nodes watch for smoke and gas, shaking, flood water, heat and movement.</p></li>
+    <li><h3>Cross-check</h3><p>An earthquake alert needs three nodes shaking within a minute. One bumped sensor is not enough.</p></li>
+    <li><h3>Relay</h3><p>The design uses ESP-NOW between nearby nodes and LoRa for the long hop to the server.</p></li>
+    <li><h3>Review</h3><p>The server scores the risk and drafts advice from the handbook. A person reviews it.</p></li>
+  </ol>
+</section>
+
+<section data-slide aria-labelledby="try"><h2 id="try">Try it: create a hazard</h2>
+  <p class="note">Runs in your browser with the server's scoring rules. Nothing is sent to VERS.</p>
+  <div class="scenes"><span>Scenarios</span><button type="button" data-scene="calm">Calm day</button><button type="button" data-scene="fire">House fire</button><button type="button" data-scene="flood">Flood</button><button type="button" data-scene="bump">One node bumped</button><button type="button" data-scene="quake">Earthquake</button><button type="button" data-scene="fault">Broken gas sensor</button></div>
+  <div class="demo" id="demo" data-state="calm">
+    <div class="inputs">
+      <h3>Node readings</h3>
+      <label for="d-gas">Gas reading <output id="d-gas-out" for="d-gas"></output></label><input type="range" id="d-gas" min="0" max="500" step="10">
+      <label for="d-humidity">Humidity <output id="d-humidity-out" for="d-humidity"></output></label><input type="range" id="d-humidity" min="0" max="100">
+      <div class="checks"><label><input type="checkbox" id="d-fire"> Fire</label><label><input type="checkbox" id="d-flood"> Flood water</label><label><input type="checkbox" id="d-life"> Person detected</label><label><input type="checkbox" id="d-sos"> SOS button</label></div>
+      <h3>Shake the nodes</h3>
+      <div class="nodes"><button type="button" data-node="1">Node 1</button><button type="button" data-node="2">Node 2</button><button type="button" data-node="3">Node 3</button></div>
+      <p id="d-count" class="note"></p>
+    </div>
+    <div class="outcome" aria-live="polite">
+      <svg viewBox="0 0 360 120" aria-hidden="true"><path d="M50 60L180 60M50 20L180 60M50 100L180 60"/><path class="lo" d="M180 60H310"/><circle data-node="1" cx="50" cy="20" r="13"/><circle data-node="2" cx="50" cy="60" r="13"/><circle data-node="3" cx="50" cy="100" r="13"/><rect x="164" y="44" width="32" height="32" rx="7"/><rect class="srv" x="290" y="40" width="40" height="40" rx="8"/></svg>
+      <p class="score"><strong id="d-score">0</strong><span>risk out of 100</span></p>
+      <div class="meter"><div id="d-meter"></div></div>
+      <p class="state" id="d-state"></p>
+      <dl><dt>Detected</dt><dd id="d-found"></dd><dt>Advice</dt><dd id="d-hand"></dd></dl>
+    </div>
+  </div>
+</section>
+
+<section data-slide aria-labelledby="scr"><h2 id="scr">The system on screen</h2>
+  <div class="tabs"><button type="button" aria-pressed="true" data-screen="s-console">Operator console</button><button type="button" aria-pressed="false" data-screen="s-public">Public warnings</button><button type="button" aria-pressed="false" data-screen="s-report">Incident report</button></div>
+  <div class="screens">
+    <figure id="s-console"><img src="/static/screens/console.webp" width="1440" height="900" alt="Operator console with a map of Taguig, node cards and alerts, showing sample data"><figcaption>Operator console: node map, alerts and report review. Simulated screen with sample data. Map by Google.</figcaption></figure>
+    <figure id="s-public" hidden><img src="/static/screens/public.webp" width="1280" height="900" alt="Public warnings page showing a sample red rainfall warning"><figcaption>Public warnings page with an invented red warning. Simulated screen with sample data.</figcaption></figure>
+    <figure id="s-report" hidden><img src="/static/screens/report.webp" width="1280" height="900" alt="Incident report form"><figcaption>Incident report form, usable from a phone. Simulated screen.</figcaption></figure>
+  </div>
+</section>
+
+<section data-slide aria-labelledby="hw"><h2 id="hw">What it is made of</h2>
+  <div class="table"><table><thead><tr><th scope="col">Part</th><th scope="col">Component</th><th scope="col">Job</th></tr></thead><tbody>
+    <tr><th scope="row">Nodes</th><td>ESP32-C3 and ESP32-S3 with FreeRTOS</td><td>Read sensors and send data</td></tr>
+    <tr><th scope="row">Fire and gas</th><td>MQ-2, AHT20, BMP280</td><td>Smoke, humidity and temperature</td></tr>
+    <tr><th scope="row">Earthquake</th><td>MPU6050</td><td>Shaking, confirmed by three nodes</td></tr>
+    <tr><th scope="row">Flood</th><td>JSN-SR04T</td><td>Water distance</td></tr>
+    <tr><th scope="row">Presence</th><td>HLK-LD2410C radar</td><td>People in range</td></tr>
+    <tr><th scope="row">Radio</th><td>ESP-NOW and SX1276 LoRa</td><td>Short and long links</td></tr>
+    <tr><th scope="row">Server</th><td>Raspberry Pi, Flask, MQTT</td><td>Scoring, dashboard and records</td></tr>
+    <tr><th scope="row">Power</th><td>Two 3400 mAh cells with solar charging</td><td>Running through a blackout</td></tr>
+  </tbody></table></div>
+</section>
+
+<section data-slide aria-labelledby="res"><h2 id="res">Reported results</h2>
+  <p class="note">From the team's December 2026 research paper, under its test conditions.</p>
+  <div class="table"><table><thead><tr><th scope="col">Test</th><th scope="col">Reported result</th></tr></thead><tbody>
+    <tr><th scope="row">Network endurance, 3 home nodes</th><td>604,763 seconds, about 7 days, at 15 packets per second</td></tr>
+    <tr><th scope="row">ESP-NOW round trip</th><td>10 to 15 ms</td></tr>
+    <tr><th scope="row">Earthquake detection</th><td>20 of 20 positive and 20 of 20 negative trials correct</td></tr>
+    <tr><th scope="row">Presence detection within 5 m</th><td>20 of 20 positive trials detected</td></tr>
+  </tbody></table></div>
+</section>
+
+<section data-slide aria-labelledby="lim"><h2 id="lim">Limits and next steps</h2>
+  <div class="two"><div><h3>Not yet shown</h3><ul><li>A side-by-side comparison with a conventional Wi-Fi system</li><li>Extended battery measurements</li><li>Large-scale and long-term outdoor trials</li></ul></div>
+  <div><h3>Next</h3><ul><li>Pole-mounted ESP32-S3 access points with larger solar panels</li><li>Printed circuit boards in place of perfboard</li><li>More local information for the advice model</li></ul></div></div>
+</section>
+
+<section data-slide aria-labelledby="use" class="paths"><h2 id="use">Use VERS</h2>
+  <ul>
+    <li><a href="/overview">Check warnings near you</a><p>PAGASA rainfall levels, cyclones, class suspensions and a location check.</p></li>
+    <li><a href="/report">Report what you see</a><p>Send a description, photo and location to the operators.</p></li>
+    <li><a href="/login">Operator sign-in</a><p>Map, nodes, playback, broadcast and incident review.</p></li>
+  </ul>
+</section>
+<div class="presenter"><button type="button" id="p-prev">Previous</button><span id="p-count"></span><button type="button" id="p-next">Next</button><button type="button" id="p-exit" class="secondary">Exit</button></div>
+{% endblock %}
+{% block script %}<link rel="stylesheet" href="/static/landing.css?v=1"><script src="/static/demo-rules.js?v=1" defer></script><script src="/static/landing.js?v=2" defer></script>{% endblock %}

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#000000">
+<meta name="description" content="Rainfall warnings, cyclones and incident reporting from the Versatile Emergency Response System.">
+<title>{% block title %}VERS{% endblock %}</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/icon-180.png">
+<link rel="manifest" href="/static/manifest.json">
+<link rel="stylesheet" href="/static/public.css?v=3">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="emergency">In danger now? Call <a href="tel:911">911</a>. VERS does not dispatch responders.</div>
+<header class="masthead">
+  <a class="brand" href="/"><img src="/static/icon.svg" width="40" height="40" alt="">VERS <span>Versatile Emergency Response System</span></a>
+  <nav aria-label="Main"><a href="/overview">Warnings</a><a class="cta" href="/report">Report an incident</a></nav>
+</header>
+<main id="main">{% block main %}{% endblock %}</main>
+<footer><p>VERS is a student research prototype from Taguig Science High School. It is not an official warning service. Follow PAGASA, PHIVOLCS and your local DRRM office.</p></footer>
+{% block script %}{% endblock %}
+</body>
+</html>

@@ -1,0 +1,39 @@
+{% extends "public_base.html" %}
+{% block title %}Report an incident to VERS{% endblock %}
+{% block main %}
+<div class="form-wrap">
+<div id="formView">
+  <h1>Report an incident</h1>
+  <p>A VERS operator reviews each report. Your report, photo and location are shown to operators only.</p>
+  <form id="reportForm">
+    <label for="report_type">Type of incident</label>
+    <select id="report_type" required>
+    {% for value, label in [('Fire','Fire'),('Earthquake Damage','Earthquake damage'),('Landslide','Landslide or rockfall'),('Collapsed Bridge','Collapsed bridge'),('Flood','Flood or high water'),('Road Blocked','Road blocked or debris'),('Structural Damage','Severe structural damage'),('Stranded Persons','Stranded persons or evacuation'),('Fallen Tree','Fallen tree'),('Power Outage','Power outage or downed wire'),('Other','Other critical emergency')] %}
+      <option value="{{ value }}">{{ label }}</option>
+    {% endfor %}
+    </select>
+    <label for="description">What is happening?</label>
+    <textarea id="description" maxlength="2000" rows="5" required aria-describedby="desc-help"></textarea>
+    <p class="note" id="desc-help">Include a street or landmark and whether anyone is hurt.</p>
+    <label for="imageInput">Photo (optional)</label>
+    <input type="file" id="imageInput" accept="image/jpeg,image/png,image/gif,image/webp">
+    <img id="imagePreview" alt="Your selected photo" hidden>
+    <p class="label">Location (optional)</p>
+    <button type="button" id="locBtn" class="secondary">Use my location</button>
+    <p class="note" id="locStatus" role="status">Location not added</p>
+    <input type="hidden" id="lat"><input type="hidden" id="lon">
+    <label for="reporter_name">Your name (optional)</label>
+    <input type="text" id="reporter_name" maxlength="100" autocomplete="name">
+    <p id="formError" class="error" role="alert" hidden></p>
+    <button type="submit" id="submitBtn">Send report</button>
+  </form>
+</div>
+<div id="successView" hidden tabindex="-1">
+  <h1>Report sent</h1>
+  <p>Your report is number <strong id="reportId"></strong>. It is waiting for an operator. If anyone is in danger, call 911.</p>
+  <p><a href="/report">Send another report</a></p>
+  <p><a href="/overview">Back to warnings</a></p>
+</div>
+</div>
+{% endblock %}
+{% block script %}<script src="/static/report.js?v=1" defer></script>{% endblock %}

@@ -23,7 +23,9 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.1/socket.io.js"></script>
     
-    <link rel="stylesheet" href="/static/style.css">
+    <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="/static/icon-180.png">
+    <link rel="stylesheet" href="/static/style.css?v=20261201b">
 </head>
 <body>
     <div id="toastContainer" style="position: fixed; top: 20px; left: 50%; transform: translateX(-50%); z-index: 9999; display: flex; flex-direction: column; gap: 10px; width: 320px; pointer-events: none;"></div>
@@ -35,18 +37,19 @@
                 <input type="range" id="playbackSlider" min="0" max="0" value="0" style="width: 220px; accent-color: #fa0; cursor: pointer;">
                 <span id="playbackTime" style="color: #fa0; font-family: monospace; font-size: 13px; white-space: nowrap;">--:--:--</span>
             </div>
+
+
+
             <div class="status-badge" id="statusBadge">CONNECTING...</div>
             <span id="connBanner" style="color:#fa0;">📶 CONNECTING</span>
         </div>
         <div class="topbar-right">
             <div id="desktopTopbarControls" style="display: flex; gap: 8px; align-items: center; justify-content: flex-end; flex-wrap: nowrap;">
-                <div class="kpi-metrics" style="display:flex; gap:15px; margin-right: 20px; font-size:12px; font-weight:600; color:var(--text-muted);">
-                    <div>SYS: <span style="color:var(--primary)">NOMINAL</span></div>
-                    <div>NET: <span style="color:var(--primary)">99.8%</span></div>
-                </div>
                 <!-- Always visible: public controls -->
                 <a href="/report" class="btn btn-cyan">📢 Report Incident</a>
                 <button id="hazardHunterBtn" onclick="toggleHazardHunter()" class="btn btn-green">🎯 Hazard Assessment</button>
+                <button id="seismicToggleBtn" onclick="toggleSeismicMode()" class="btn btn-purple" style="background: rgba(30,167,255,0.2); color: #62c4ff; border: 1px solid #1ea7ff;">🌋 Seismic Activity</button>
+                <button id="phoneQrBtn" onclick="openPhoneQrModal()" class="btn btn-purple" style="background: rgba(30,167,255,0.2); color: #62c4ff; border: 1px solid #1ea7ff;">📱 Phone Access</button>
                 
                 
                 <!-- Operator-only controls (hidden until login) -->
@@ -73,6 +76,7 @@
                 <button class="btn btn-gray" onclick="document.getElementById('masterMobileDropdown').classList.toggle('open')">☰ Menu</button>
                 <div id="masterMobileDropdown" class="ql-dropdown-menu" style="right: 0; min-width: 220px; text-align: left;">
                     <div class="ql-section">Public Tools</div>
+                    <a href="#" onclick="document.getElementById('masterMobileDropdown').classList.remove('open'); openPhoneQrModal(); return false;" class="ql-link">📱 Phone Access (QR)</a>
                     <a href="/report" class="ql-link">📢 Report Incident</a>
                     <a href="#" onclick="document.getElementById('masterMobileDropdown').classList.remove('open'); toggleHazardHunter(); return false;" class="ql-link">🎯 Hazard Assessment</a>
                     
@@ -110,7 +114,7 @@
             <div class="card" style="margin-top: 15px;">
                 <h3>🔍 Monitoring (Risk & Threats)</h3>
                 <div id="monitoringList" style="max-height: 200px; overflow-y: auto; font-size: 13px;">
-                    <div id="nodata_monitoring" style="color: #666; text-align: center; padding: 10px;">Scanning for threats...</div>
+                    <div id="nodata_monitoring" style="color: #9fb8ab; text-align: center; padding: 10px;">Scanning for threats...</div>
                 </div>
             </div>
             <div class="card operator-only">
@@ -125,10 +129,33 @@
 
         <div id="mapwrap" style="position: relative;">
             <div id="map"></div>
-            <div id="turnPanel" style="position:absolute; bottom:10px; right:10px; z-index:1000; background:#071018; border:1px solid #1e3640; border-radius:8px; padding:14px; max-width:240px; max-height:200px; overflow-y:auto; display:none; color:#cfe8d6; box-shadow: 0 4px 15px rgba(0,0,0,0.5);">
-                <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #1e3640; padding-bottom:6px; margin-bottom:8px;">
-                    <span style="font-size:13px; font-weight:bold; color:#00bcd4;">🔀 Directions</span>
-                    <span onclick="document.getElementById('turnPanel').style.display='none'" style="cursor:pointer; color:#8a9fa0; font-size:14px; font-weight:bold;">&times;</span>
+                        <!-- Floating Seismic Activity Playback Bar -->
+            <div id="seismicFloatingBar" style="display: none; position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 1000; background: rgba(15, 23, 42, 0.95); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border: 1px solid #1ea7ff; border-radius: 14px; padding: 10px 18px; box-shadow: 0 16px 40px rgba(0,0,0,0.8); align-items: center; gap: 14px; width: calc(100% - 40px); max-width: 680px; box-sizing: border-box;">
+                <div style="display: flex; align-items: center; gap: 8px; flex-shrink: 0;">
+                    <button id="seismicPlayBtn" onclick="toggleSeismicPlay()" class="btn" style="background: #1ea7ff; color: #fff; border: none; border-radius: 8px; padding: 0 12px; height: 32px; font-weight: 700; font-size: 12px; cursor: pointer; display: flex; align-items: center; gap: 4px;">
+                        <span>▶</span> Play
+                    </button>
+                    <button onclick="stepSeismic(-1)" class="btn btn-gray" style="height: 32px; padding: 0 10px; font-size: 11px; border-radius: 6px;" title="Previous Earthquake">⏮</button>
+                    <button onclick="stepSeismic(1)" class="btn btn-gray" style="height: 32px; padding: 0 10px; font-size: 11px; border-radius: 6px;" title="Next Earthquake">⏭</button>
+                </div>
+                <div style="display: flex; flex-direction: column; gap: 3px; min-width: 160px; flex: 1; overflow: hidden;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; font-size: 11px;">
+                        <span id="seismicTime" style="color: #62c4ff; font-family: monospace; font-weight: 700; white-space: nowrap;">--:--:--</span>
+                        <div style="display: flex; gap: 6px; align-items: center; flex-shrink: 0;">
+                            <span id="seismicBadge" style="padding: 1px 6px; border-radius: 4px; font-weight: 800; font-size: 10px; background: #334155; color: #fff; white-space: nowrap;">M --</span>
+                            <span id="seismicIndex" style="color: #a9c4b7; font-size: 10px; font-family: monospace; white-space: nowrap;">[0/0]</span>
+                        </div>
+                    </div>
+                    <input type="range" id="seismicSlider" min="0" max="0" value="0" style="width: 100%; accent-color: #1ea7ff; cursor: pointer; height: 5px; margin: 2px 0;">
+                    <div id="seismicPlace" style="color: #a9c4b7; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">--</div>
+                </div>
+                <button onclick="toggleSeismicMode()" style="background: rgba(255, 71, 87, 0.2); border: 1px solid #ff4757; color: #ff6b81; border-radius: 6px; padding: 6px 10px; font-size: 11px; cursor: pointer; font-weight: 700; flex-shrink: 0;" title="Exit Seismic Replay">✕ Exit</button>
+            </div>
+
+            <div id="turnPanel" style="position:absolute; bottom:10px; right:10px; z-index:1000; background:#030706; border:1px solid #1c3a2b; border-radius:8px; padding:14px; max-width:240px; max-height:200px; overflow-y:auto; display:none; color:#e8fff1; box-shadow: 0 4px 15px rgba(0,0,0,0.5);">
+                <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #1c3a2b; padding-bottom:6px; margin-bottom:8px;">
+                    <span style="font-size:13px; font-weight:bold; color:#1ea7ff;">🔀 Directions</span>
+                    <span onclick="document.getElementById('turnPanel').style.display='none'" style="cursor:pointer; color:#a9c4b7; font-size:14px; font-weight:bold;">&times;</span>
                 </div>
                 <div id="turnSteps" style="font-size:13px;"></div>
             </div>
@@ -149,7 +176,7 @@
                 <h3>📊 Live Statistics</h3>
                 <div class="sensor-row">
                     <span class="sensor-label">Connected Now</span>
-                    <span class="sensor-value" id="connectedNow" style="color: #00bcd4; font-size: 16px;">0</span>
+                    <span class="sensor-value" id="connectedNow" style="color: #1ea7ff; font-size: 16px;">0</span>
                 </div>
                 <div class="sensor-row">
                     <span class="sensor-label">Total Connections (Session)</span>
@@ -178,7 +205,7 @@
             <div class="card operator-only" id="reportsCard">
                 <h3>📋 Public Reports Inbox</h3>
                 <div id="reportsInbox" style="max-height: 250px; overflow-y: auto; font-size: 13px;">
-                    <div style="color: #666; text-align: center; padding: 10px;">Loading reports...</div>
+                    <div style="color: #9fb8ab; text-align: center; padding: 10px;">Loading reports...</div>
                 </div>
             </div>
 
@@ -193,10 +220,10 @@
                     <span class="sensor-label">AI Engine</span>
                     <span class="sensor-value">Active <span class="sensor-status status-ok"></span></span>
                 </div>
-                <hr style="border: 0; border-top: 1px solid #1e3640; margin: 10px 0;">
+                <hr style="border: 0; border-top: 1px solid #1c3a2b; margin: 10px 0;">
                 <div class="sensor-row" style="align-items: center; justify-content: flex-start; gap: 8px;">
-                    <input type="checkbox" id="toggleServices" onchange="toggleEmergencyServicesOverlay(this.checked)" style="accent-color: #00bcd4; width: 14px; height: 14px; cursor: pointer;">
-                    <label for="toggleServices" style="color: #cfe8d6; font-size: 13px; cursor: pointer; user-select: none;">🌐 Show Emergency Services (Blue Dots)</label>
+                    <input type="checkbox" id="toggleServices" onchange="toggleEmergencyServicesOverlay(this.checked)" style="accent-color: #1ea7ff; width: 14px; height: 14px; cursor: pointer;">
+                    <label for="toggleServices" style="color: #e8fff1; font-size: 13px; cursor: pointer; user-select: none;">🌐 Show Emergency Services (Blue Dots)</label>
                 </div>
             </div>
 
@@ -204,27 +231,27 @@
             <div class="public-only" id="publicInfoPanel">
                 <div class="card">
                     <h3>ℹ️ How This Dashboard Works</h3>
-                    <div style="font-size: 13px; color: #8a9fa0; line-height: 1.6;">
+                    <div style="font-size: 13px; color: #a9c4b7; line-height: 1.6;">
                         <p style="margin-bottom: 8px;">This is a <strong style="color: #00ff66;">real-time disaster monitoring dashboard</strong> powered by VERS (Versatile Emergency Response System).</p>
-                        <div style="margin-bottom: 6px;"><span style="color: #ff5050;">●</span> <strong style="color: #cfe8d6;">Red zones</strong> = Severe flooding / Red rainfall warning</div>
-                        <div style="margin-bottom: 6px;"><span style="color: #fa0;">●</span> <strong style="color: #cfe8d6;">Orange zones</strong> = Threatening floods / Orange warning</div>
-                        <div style="margin-bottom: 6px;"><span style="color: #00ff66;">●</span> <strong style="color: #cfe8d6;">Yellow zones</strong> = Possible flooding / Yellow warning</div>
-                        <div style="margin-bottom: 6px;">🌀 <strong style="color: #cfe8d6;">Spinning icons</strong> = Active cyclones/storms tracked by GDACS</div>
-                        <div style="margin-bottom: 6px;">🌧️ <strong style="color: #cfe8d6;">Rain Radar</strong> = Toggle via map layers (top-right of map)</div>
-                        <div>🖱️ <strong style="color: #cfe8d6;">Hover the map</strong> to see live precipitation (mm/h) at any point</div>
+                        <div style="margin-bottom: 6px;"><span style="color: #ff5050;">●</span> <strong style="color: #e8fff1;">Red zones</strong> = Severe flooding / Red rainfall warning</div>
+                        <div style="margin-bottom: 6px;"><span style="color: #fa0;">●</span> <strong style="color: #e8fff1;">Orange zones</strong> = Threatening floods / Orange warning</div>
+                        <div style="margin-bottom: 6px;"><span style="color: #00ff66;">●</span> <strong style="color: #e8fff1;">Yellow zones</strong> = Possible flooding / Yellow warning</div>
+                        <div style="margin-bottom: 6px;">🌀 <strong style="color: #e8fff1;">Spinning icons</strong> = Active cyclones/storms tracked by GDACS</div>
+                        <div style="margin-bottom: 6px;">🌧️ <strong style="color: #e8fff1;">Rain Radar</strong> = Toggle via map layers (top-right of map)</div>
+                        <div>🖱️ <strong style="color: #e8fff1;">Hover the map</strong> to see live precipitation (mm/h) at any point</div>
                     </div>
                 </div>
 
                 <div class="card" style="margin-top: 12px;">
                     <h3>🎯 Quick Hazard Assessment</h3>
-                    <p style="font-size: 13px; color: #8a9fa0; margin-bottom: 10px;">Check the current risk level at your exact location</p>
+                    <p style="font-size: 13px; color: #a9c4b7; margin-bottom: 10px;">Check the current risk level at your exact location</p>
                     <button onclick="runHazardAssessment()" id="hazardAssessBtn" class="btn btn-cyan" style="width: 100%;">📍 Assess My Location Now</button>
                     <div id="hazardResults" style="margin-top: 12px; display: none;"></div>
                 </div>
 
                 <div class="card" style="margin-top: 12px;">
                     <h3>📢 Report a Disaster</h3>
-                    <p style="font-size: 13px; color: #8a9fa0; margin-bottom: 10px;">See something dangerous? Help your community by reporting it with photo evidence and GPS location.</p>
+                    <p style="font-size: 13px; color: #a9c4b7; margin-bottom: 10px;">See something dangerous? Help your community by reporting it with photo evidence and GPS location.</p>
                     <a href="/report" style="display: block; width: 100%; padding: 12px; background: #00ff66; color: #000; border: none; border-radius: 6px; font-size: 13px; font-weight: bold; cursor: pointer; text-align: center; text-decoration: none; box-sizing: border-box;">📸 Submit Incident Report</a>
                 </div>
             </div>
@@ -293,13 +320,13 @@
     <div id="settingsModal" class="settings-modal">
         <div class="settings-content" style="max-width:520px; padding:0; overflow:hidden;">
             <!-- Header -->
-            <div style="background:#071018; border-bottom:2px solid #00ff66; padding:18px 24px; display:flex; align-items:center; justify-content:space-between;">
+            <div style="background:#030706; border-bottom:2px solid #00ff66; padding:18px 24px; display:flex; align-items:center; justify-content:space-between;">
                 <h2 style="margin:0; font-size:16px; letter-spacing:1px; text-transform:uppercase; color:#fff;">⚙️ System Settings</h2>
-                <button onclick="closeSettings()" style="background:none; border:none; color:#8a9fa0; font-size:20px; cursor:pointer; line-height:1;">✕</button>
+                <button onclick="closeSettings()" style="background:none; border:none; color:#a9c4b7; font-size:20px; cursor:pointer; line-height:1;">✕</button>
             </div>
 
             <!-- Tab Bar -->
-            <div id="settingsTabs" style="display:flex; background:#0b1820; border-bottom:1px solid #1e3640;">
+            <div id="settingsTabs" style="display:flex; background:#060b09; border-bottom:1px solid #1c3a2b;">
                 <button class="stab active" onclick="switchTab('tab-email')" id="stab-email">📧 Email / SMTP</button>
                 <button class="stab" onclick="switchTab('tab-display')" id="stab-display">🗺️ Display</button>
                 <button class="stab" onclick="switchTab('tab-backup')" id="stab-backup">💾 Backup</button>
@@ -310,7 +337,7 @@
 
             <!-- Tab: Email -->
             <div id="tab-email" class="stab-panel" style="padding:22px 24px; display:block;">
-                <p style="margin:0 0 16px; font-size:12px; color:#8a9fa0;">Changes are saved persistently to <code style="color:#00ff66;">data/settings.json</code> and survive restarts.</p>
+                <p style="margin:0 0 16px; font-size:12px; color:#a9c4b7;">Changes are saved persistently to <code style="color:#00ff66;">data/settings.json</code> and survive restarts.</p>
                 <div class="setting-item">
                     <label>SMTP Server</label>
                     <input type="text" id="cfg_smtp_server" placeholder="smtp.gmail.com">
@@ -324,7 +351,7 @@
                     <input type="email" id="cfg_sender_email" placeholder="you@gmail.com">
                 </div>
                 <div class="setting-item">
-                    <label>App Password <span style="font-size:12px; color:#8a9fa0;">(leave blank to keep current)</span></label>
+                    <label>App Password <span style="font-size:12px; color:#a9c4b7;">(leave blank to keep current)</span></label>
                     <input type="password" id="cfg_sender_password" placeholder="●●●●●●●●●●●●●●●●" autocomplete="new-password">
                 </div>
                 <div class="setting-item">
@@ -332,15 +359,15 @@
                     <input type="email" id="cfg_recipient_email" placeholder="alerts@example.com">
                 </div>
                 <div class="setting-item">
-                    <label>Dashboard Password <span style="font-size:12px; color:#8a9fa0;">(leave blank to keep current)</span></label>
+                    <label>Dashboard Password <span style="font-size:12px; color:#a9c4b7;">(leave blank to keep current)</span></label>
                     <input type="password" id="cfg_dashboard_password" placeholder="●●●●●●●●●●●●●●●●" autocomplete="new-password">
                 </div>
-                <div style="margin-top:16px; padding-top:14px; border-top:1px solid #1e3640;">
-                    <div style="color:#00bcd4; font-size:13px; font-weight:bold; margin-bottom:8px; text-transform:uppercase;">📱 Facebook Page Auto-Monitoring</div>
+                <div style="margin-top:16px; padding-top:14px; border-top:1px solid #1c3a2b;">
+                    <div style="color:#1ea7ff; font-size:13px; font-weight:bold; margin-bottom:8px; text-transform:uppercase;">📱 Facebook Page Auto-Monitoring</div>
                     <div class="setting-item">
                         <label>Monitored FB Page Handle / Username</label>
                         <input type="text" id="cfg_fb_page_handle" placeholder="IloveTaguig" value="IloveTaguig">
-                        <span style="font-size:12px; color:#8a9fa0; margin-top:4px;">Auto-polls official LGU Facebook posts for class suspensions & "Walang Pasok" bulletins.</span>
+                        <span style="font-size:12px; color:#a9c4b7; margin-top:4px;">Auto-polls official LGU Facebook posts for class suspensions & "Walang Pasok" bulletins.</span>
                     </div>
                 </div>
                 <div id="settingsSaveMsg" style="display:none; font-size:12px; margin-top:8px; padding:8px 12px; border-radius:4px;"></div>
@@ -352,7 +379,7 @@
 
             <!-- Tab: Display -->
             <div id="tab-display" class="stab-panel" style="padding:22px 24px; display:none;">
-                <p style="margin:0 0 16px; font-size:12px; color:#8a9fa0;">Map and UI display preferences.</p>
+                <p style="margin:0 0 16px; font-size:12px; color:#a9c4b7;">Map and UI display preferences.</p>
                 <div class="setting-item" style="flex-direction:row; align-items:center; gap:12px;">
                     <input type="checkbox" id="chk_services" style="width:16px; height:16px; accent-color:#00ff66;" checked>
                     <label for="chk_services" style="cursor:pointer; margin:0;">Show Emergency Services (blue dots)</label>
@@ -373,13 +400,13 @@
 
             <!-- Tab: Backup -->
             <div id="tab-backup" class="stab-panel" style="padding:22px 24px; display:none;">
-                <p style="margin:0 0 16px; font-size:12px; color:#8a9fa0;">Send a full copy of all system Python scripts to the configured recipient email as attachments.</p>
-                <div style="background:#071018; border:1px solid #1e3640; border-radius:6px; padding:16px; margin-bottom:20px;">
+                <p style="margin:0 0 16px; font-size:12px; color:#a9c4b7;">Send a full copy of all system Python scripts to the configured recipient email as attachments.</p>
+                <div style="background:#030706; border:1px solid #1c3a2b; border-radius:6px; padding:16px; margin-bottom:20px;">
                     <div style="display:flex; justify-content:space-between; margin-bottom:8px;">
-                        <span style="color:#8a9fa0; font-size:12px;">Includes:</span>
+                        <span style="color:#a9c4b7; font-size:12px;">Includes:</span>
                     </div>
-                    <div style="font-family:monospace; font-size:13px; color:#00bcd4;">📄 vers_system.py</div>
-                    <div style="font-family:monospace; font-size:13px; color:#00bcd4;">📄 vers_simulator.py</div>
+                    <div style="font-family:monospace; font-size:13px; color:#1ea7ff;">📄 vers_system.py</div>
+                    <div style="font-family:monospace; font-size:13px; color:#1ea7ff;">📄 vers_simulator.py</div>
                 </div>
                 <div id="backupMsg" style="display:none; font-size:12px; margin-bottom:12px; padding:8px 12px; border-radius:4px;"></div>
                 <div class="button-group" style="flex-wrap: wrap; margin-top:20px;">
@@ -391,7 +418,7 @@
 
             <!-- Tab: Simulator -->
             <div id="tab-sim" class="stab-panel" style="padding:22px 24px; display:none;">
-                <p style="margin:0 0 16px; font-size:12px; color:#8a9fa0;">Inject synthetic sensor data into the system for testing and training.</p>
+                <p style="margin:0 0 16px; font-size:12px; color:#a9c4b7;">Inject synthetic sensor data into the system for testing and training.</p>
                 <div class="setting-item">
                     <label>Target Node</label>
                     <select id="sim2_device">
@@ -438,7 +465,7 @@
                 </div>
                 <div class="setting-item">
                     <label>Battery Level — <span id="sim2_battery_val">80</span>%</label>
-                    <input type="range" id="sim2_battery" min="0" max="100" value="80" oninput="document.getElementById('sim2_battery_val').textContent=this.value" style="accent-color:#0f6;">
+                    <input type="range" id="sim2_battery" min="0" max="100" value="80" oninput="document.getElementById('sim2_battery_val').textContent=this.value" style="accent-color:#00ff66;">
                 </div>
                 <div class="setting-item">
                     <label>Latitude</label>
@@ -456,7 +483,7 @@
 
             <!-- Tab: Thresholds -->
             <div id="tab-thresholds" class="stab-panel" style="padding:22px 24px; display:none;">
-                <p style="margin:0 0 16px; font-size:12px; color:#8a9fa0;">Configure custom alert thresholds for each monitoring node.</p>
+                <p style="margin:0 0 16px; font-size:12px; color:#a9c4b7;">Configure custom alert thresholds for each monitoring node.</p>
                 <div class="setting-item">
                     <label>Gas Threshold (PPM)</label>
                     <input type="number" id="th_gas_global" value="200" style="width: 100%; padding: 8px;">
@@ -469,8 +496,8 @@
                     <input type="checkbox" id="th_fire_global" style="width:16px; height:16px; accent-color:#00ff66;" checked>
                     <label for="th_fire_global" style="cursor:pointer; margin:0;">Enable Fire Alerts</label>
                 </div>
-                <div style="border-top:1px solid #1e3640; margin-top:16px; padding-top:16px;">
-                    <label style="color:#00bcd4; font-size:13px; font-weight:bold; text-transform:uppercase; letter-spacing:1px;">📷 Node Camera IPs</label>
+                <div style="border-top:1px solid #1c3a2b; margin-top:16px; padding-top:16px;">
+                    <label style="color:#1ea7ff; font-size:13px; font-weight:bold; text-transform:uppercase; letter-spacing:1px;">📷 Node Camera IPs</label>
                     <div id="cam_ips_config_list" style="margin-top:10px; max-height:160px; overflow-y:auto; padding-right:6px;"></div>
                 </div>
                 <div class="button-group" style="margin-top:20px;">
@@ -481,7 +508,7 @@
 
             <!-- Tab: Analytics -->
             <div id="tab-analytics" class="stab-panel" style="padding:22px 24px; display:none;">
-                <p style="margin:0 0 16px; font-size:12px; color:#8a9fa0;">Generate historical risk heatmaps for analytical review.</p>
+                <p style="margin:0 0 16px; font-size:12px; color:#a9c4b7;">Generate historical risk heatmaps for analytical review.</p>
                 <div class="setting-item">
                     <label>Time Range</label>
                     <select id="analytics_hours">
@@ -491,11 +518,11 @@
                         <option value="168">Last 7 Days</option>
                     </select>
                 </div>
-                <div id="analytics_summary" style="background:#0b1820; border:1px solid #1e3640; border-radius:6px; padding:12px; margin-bottom:16px; font-size:13px; display:none;">
-                    <div style="color:#00bcd4; margin-bottom:4px; font-weight:bold;">Heatmap Summary</div>
-                    <div>Total Incidents: <span id="asum_total" style="color:#0f6;">0</span></div>
-                    <div>Highest Risk Device: <span id="asum_device" style="color:#0f6;">-</span></div>
-                    <div>Most Active Zone: <span id="asum_zone" style="color:#0f6;">-</span></div>
+                <div id="analytics_summary" style="background:#060b09; border:1px solid #1c3a2b; border-radius:6px; padding:12px; margin-bottom:16px; font-size:13px; display:none;">
+                    <div style="color:#1ea7ff; margin-bottom:4px; font-weight:bold;">Heatmap Summary</div>
+                    <div>Total Incidents: <span id="asum_total" style="color:#00ff66;">0</span></div>
+                    <div>Highest Risk Device: <span id="asum_device" style="color:#00ff66;">-</span></div>
+                    <div>Most Active Zone: <span id="asum_zone" style="color:#00ff66;">-</span></div>
                 </div>
                 <div class="button-group" style="margin-top:20px;">
                     <button class="btn btn-gray" onclick="closeSettings()">Close</button>
@@ -551,34 +578,94 @@
                 }).catch(() => {});
         }
         
-        // Operator: Render reports inbox
+        // Operator: Render reports inbox with Verification and Mapping controls
+        let currentReportFilter = 'all';
+        function setReportFilter(f) {
+            currentReportFilter = f;
+            if (window.lastReportsList) {
+                renderReportsInbox(window.lastReportsList);
+            }
+        }
+
         function renderReportsInbox(reports) {
+            window.lastReportsList = reports;
             const inbox = document.getElementById('reportsInbox');
             if (!inbox) return;
-            if (reports.length === 0) {
-                inbox.innerHTML = '<div style="color: #666; text-align: center; padding: 10px;">No reports yet</div>';
+
+            const pendingCount = reports.filter(r => r.status !== 'verified' && r.status !== 'dismissed').length;
+            const verifiedCount = reports.filter(r => r.status === 'verified').length;
+            
+            const badgeEl = document.getElementById('reportsCount');
+            if (badgeEl) badgeEl.textContent = reports.length;
+
+            let filtered = reports;
+            if (currentReportFilter === 'unverified') {
+                filtered = reports.filter(r => r.status !== 'verified' && r.status !== 'dismissed');
+            } else if (currentReportFilter === 'verified') {
+                filtered = reports.filter(r => r.status === 'verified');
+            }
+
+            const headerControls = `
+                <div style="display: flex; gap: 6px; margin-bottom: 10px;">
+                    <button class="report-filter-btn" onclick="setReportFilter('all')" style="flex:1; padding: 4px 6px; font-size: 11px; font-weight: 700; border-radius: 4px; border: none; cursor: pointer; background: ${currentReportFilter === 'all' ? '#1ea7ff' : '#1e293b'}; color: ${currentReportFilter === 'all' ? '#000' : '#a9c4b7'};">All (${reports.length})</button>
+                    <button class="report-filter-btn" onclick="setReportFilter('unverified')" style="flex:1; padding: 4px 6px; font-size: 11px; font-weight: 700; border-radius: 4px; border: none; cursor: pointer; background: ${currentReportFilter === 'unverified' ? '#ff4757' : '#1e293b'}; color: ${currentReportFilter === 'unverified' ? '#fff' : '#a9c4b7'};">⚠️ Pending (${pendingCount})</button>
+                    <button class="report-filter-btn" onclick="setReportFilter('verified')" style="flex:1; padding: 4px 6px; font-size: 11px; font-weight: 700; border-radius: 4px; border: none; cursor: pointer; background: ${currentReportFilter === 'verified' ? '#00ff66' : '#1e293b'}; color: ${currentReportFilter === 'verified' ? '#000' : '#a9c4b7'};">✅ Verified (${verifiedCount})</button>
+                </div>
+            `;
+
+            if (filtered.length === 0) {
+                inbox.innerHTML = headerControls + '<div style="color: #64748b; text-align: center; padding: 16px; font-size: 12px;">No reports in this view</div>';
                 return;
             }
-            inbox.innerHTML = reports.map(r => {
-                const typeColors = {'Flood': '#00bcd4', 'Fire': '#ff5050', 'Landslide': '#fa0', 'Earthquake Damage': '#ff5050', 'Road Blocked': '#fa0', 'Stranded Persons': '#ff5050'};
-                const color = typeColors[r.report_type] || '#8a9fa0';
-                const imgTag = r.image_path ? `<a href="${r.image_path}" target="_blank" style="color: #00bcd4; font-size: 12px;">📷 View Photo</a>` : '';
-                const locLink = (r.lat && r.lon && r.lat !== 0) ? `<a href="https://www.google.com/maps?q=${r.lat},${r.lon}" target="_blank" style="color: #00bcd4; font-size: 12px;">📍 Map</a>` : '';
-                const fwdText = `VERS ALERT: ${r.report_type} reported at ${r.timestamp}. ${r.description}. Location: https://www.google.com/maps?q=${r.lat},${r.lon}`;
+
+            const typeColors = {
+                'Fire': '#ff3838', 'Earthquake Damage': '#e67e22', 'Landslide': '#964B00',
+                'Collapsed Bridge': '#e74c3c', 'Flood': '#1ea7ff', 'Road Blocked': '#f39c12',
+                'Structural Damage': '#c0392b', 'Stranded Persons': '#ff5050',
+                'Fallen Tree': '#2ecc71', 'Power Outage': '#f1c40f', 'Other': '#62c4ff'
+            };
+
+            const typeEmojis = {
+                'Fire': '🔥', 'Earthquake Damage': '🏚️', 'Landslide': '⛰️',
+                'Collapsed Bridge': '🌉', 'Flood': '🌊', 'Road Blocked': '🚧',
+                'Structural Damage': '🏢', 'Stranded Persons': '🆘',
+                'Fallen Tree': '🌳', 'Power Outage': '⚡', 'Other': '⚠️'
+            };
+
+            const itemsHtml = filtered.map(r => {
+                const color = typeColors[r.report_type] || '#1ea7ff';
+                const emoji = typeEmojis[r.report_type] || '⚠️';
+                const isVer = (r.status === 'verified');
+                const hasCoords = (r.lat && r.lon && r.lat !== 0);
+                const timeStr = r.timestamp ? new Date(r.timestamp).toLocaleString() : '';
+                const imgTag = r.image_path ? `<a href="${r.image_path}" target="_blank" style="color: #38bdf8; font-size: 11px; font-weight:600;">📷 Photo</a>` : '';
+                const fwdText = `VERS ALERT: ${r.report_type} at ${timeStr}. ${r.description}. GPS: ${r.lat},${r.lon}`;
                 const fwdLink = `sms:?body=${encodeURIComponent(fwdText)}`;
-                return `<div style="padding: 8px; margin-bottom: 6px; border-radius: 4px; background: rgba(30,54,64,0.3); border-left: 3px solid ${color};">
-                    <div style="display: flex; justify-content: space-between; align-items: center;">
-                        <strong style="color: ${color};">${r.report_type}</strong>
-                        <span style="font-size: 9px; color: #666;">#${r.id}</span>
+
+                return `
+                    <div style="padding: 10px; margin-bottom: 8px; border-radius: 6px; background: #0f172a; border: 1px solid #1e293b; border-left: 4px solid ${color}; box-shadow: 0 2px 6px rgba(0,0,0,0.3);">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                            <strong style="color: ${color}; font-size: 13px;">${emoji} ${escapeVersHtml(r.report_type)}</strong>
+                            <span style="font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 4px; color: ${isVer ? '#000' : '#fff'}; background: ${isVer ? '#00ff66' : '#ff4757'};">
+                                ${isVer ? 'VERIFIED' : 'PENDING'}
+                            </span>
+                        </div>
+                        <div style="color: #cbd5e1; font-size: 12px; margin: 4px 0; line-height: 1.4;">${escapeVersHtml(r.description)}</div>
+                        <div style="font-size: 11px; color: #64748b; margin-bottom: 8px;">
+                            ${escapeVersHtml(r.reporter_name || 'Anonymous Citizen')} · ${timeStr}
+                        </div>
+                        <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap; border-top: 1px solid #1e293b; padding-top: 6px;">
+                            ${hasCoords ? `<button onclick="locatePublicReport(${r.id})" style="background: rgba(0,188,212,0.15); color: #38bdf8; border: 1px solid #1ea7ff; border-radius: 4px; padding: 3px 8px; font-size: 11px; font-weight: 700; cursor: pointer;">🎯 Locate on Map</button>` : ''}
+                            ${!isVer ? `<button onclick="verifyReport(${r.id})" style="background: #00ff66; color: #000; border: none; border-radius: 4px; padding: 3px 8px; font-size: 11px; font-weight: 700; cursor: pointer;">✅ Verify</button>` : ''}
+                            <button onclick="dismissReport(${r.id})" style="background: #334155; color: #a9c4b7; border: none; border-radius: 4px; padding: 3px 8px; font-size: 11px; cursor: pointer;">❌ Dismiss</button>
+                            ${imgTag}
+                            <a href="${fwdLink}" style="color: #00ff66; font-size: 11px; font-weight: bold; text-decoration: none; margin-left: auto;">📲 SMS</a>
+                        </div>
                     </div>
-                    <div style="color: #cfe8d6; margin: 4px 0;">${r.description.substring(0, 120)}${r.description.length > 120 ? '...' : ''}</div>
-                    <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-                        ${imgTag} ${locLink}
-                        <a href="${fwdLink}" style="color: #00ff66; font-size: 12px; font-weight: bold;">📲 Forward via SMS</a>
-                        <span style="font-size: 9px; color: #666; margin-left: auto;">${r.reporter_name || 'Anonymous'} · ${new Date(r.timestamp).toLocaleString()}</span>
-                    </div>
-                </div>`;
+                `;
             }).join('');
+
+            inbox.innerHTML = headerControls + itemsHtml;
         }
         
         // Public: Quick hazard assessment
@@ -603,18 +690,18 @@
                     .then(data => {
                         results.style.display = 'block';
                         if (data.hazards && data.hazards.length > 0) {
-                            const levelColors = {'Red': '#ff5050', 'Orange': '#fa0', 'Yellow': '#ffeb3b', 'High': '#ff5050', 'Moderate': '#fa0', 'Green': '#00ff66', 'Unknown': '#8a9fa0'};
-                            results.innerHTML = `<div style="font-size: 13px; color: #8a9fa0; margin-bottom: 8px;">📍 ${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)}</div>` +
+                            const levelColors = {'Red': '#ff5050', 'Orange': '#fa0', 'Yellow': '#ffeb3b', 'High': '#ff5050', 'Moderate': '#fa0', 'Green': '#00ff66', 'Unknown': '#a9c4b7'};
+                            results.innerHTML = `<div style="font-size: 13px; color: #a9c4b7; margin-bottom: 8px;">📍 ${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)}</div>` +
                                 data.hazards.map(h => {
-                                    const c = levelColors[h.level] || '#8a9fa0';
+                                    const c = levelColors[h.level] || '#a9c4b7';
                                     return `<div style="padding: 8px; margin-bottom: 6px; border-radius: 4px; background: rgba(30,54,64,0.4); border-left: 3px solid ${c};">
                                         <div style="font-size: 12px;"><strong style="color: ${c};">${h.type}</strong> — <span style="color: ${c};">${h.level}</span></div>
-                                        <div style="font-size: 12px; color: #8a9fa0; margin-top: 2px;">${h.area}</div>
-                                        <div style="font-size: 12px; color: #cfe8d6; margin-top: 2px;">${h.description}</div>
+                                        <div style="font-size: 12px; color: #a9c4b7; margin-top: 2px;">${h.area}</div>
+                                        <div style="font-size: 12px; color: #e8fff1; margin-top: 2px;">${h.description}</div>
                                     </div>`;
                                 }).join('');
                         } else {
-                            results.innerHTML = '<div style="padding: 10px; background: rgba(0,255,102,0.08); border: 1px solid #00ff66; border-radius: 6px; text-align: center;"><div style="font-size: 20px; margin-bottom: 4px;">✅</div><div style="color: #00ff66; font-size: 12px; font-weight: bold;">No Active Hazards Detected</div><div style="color: #8a9fa0; font-size: 12px; margin-top: 4px;">Your area appears clear. Stay alert and monitor updates.</div></div>';
+                            results.innerHTML = '<div style="padding: 10px; background: rgba(0,255,102,0.08); border: 1px solid #00ff66; border-radius: 6px; text-align: center;"><div style="font-size: 20px; margin-bottom: 4px;">✅</div><div style="color: #00ff66; font-size: 12px; font-weight: bold;">No Active Hazards Detected</div><div style="color: #a9c4b7; font-size: 12px; margin-top: 4px;">Your area appears clear. Stay alert and monitor updates.</div></div>';
                         }
                         btn.textContent = '🔄 Re-assess My Location';
                         btn.disabled = false;
@@ -636,7 +723,81 @@
             setInterval(loadStats, 30000);
         }
     </script>
-    <script src="/static/app.js"></script>
+    <script src="/static/app.js?v=20261201b"></script>
+
+    <!-- Phone Access / Judge QR Code Modal -->
+    <div id="phoneQrModal" style="display:none; position:fixed; z-index:99999; left:0; top:0; width:100%; height:100%; background:rgba(0,0,0,0.85); backdrop-filter:blur(8px); align-items:center; justify-content:center; touch-action:manipulation;">
+        <div style="background:#0f172a; border:1px solid #334155; border-radius:20px; padding:28px 24px; max-width:400px; width:92%; text-align:center; box-shadow:0 25px 60px -15px rgba(0,0,0,0.8);">
+            <div style="font-size:36px; margin-bottom:6px;">📱</div>
+            <h2 style="color:#f8fafc; margin:0 0 6px 0; font-size:20px; font-weight:700; letter-spacing:0.5px;">Judges Phone Access</h2>
+            <p style="color:#a9c4b7; font-size:13px; line-height:1.4; margin:0 0 16px 0;">Scan with your phone camera to open the live Cloudflare disaster response portal.</p>
+            
+            <div style="background:#ffffff; padding:16px; border-radius:16px; display:inline-block; margin-bottom:14px; box-shadow:0 8px 25px rgba(0,0,0,0.4);">
+                <img id="qrCodeImg" src="/api/tunnel-qr.svg" alt="Cloudflare QR Code" style="width:210px; height:210px; display:block; margin:0 auto; image-rendering:crisp-edges;">
+            </div>
+            
+            <div style="background:#1e293b; padding:12px 14px; border-radius:10px; margin-bottom:16px; border:1px solid #334155; text-align:left;">
+                <div style="font-size:10px; color:#38bdf8; text-transform:uppercase; letter-spacing:1px; margin-bottom:4px; font-weight:700;">🌐 Cloudflare Tunnel Live Link:</div>
+                <a id="tunnelLinkText" href="#" target="_blank" style="color:#f1f5f9; font-family:monospace; font-size:12px; word-break:break-all; text-decoration:none; display:block; line-height:1.4;">Loading Cloudflare link...</a>
+            </div>
+            
+            <button onclick="closePhoneQrModal()" style="width:100%; padding:12px 0; border-radius:10px; font-weight:700; font-size:14px; background:#334155; color:#f8fafc; border:none; cursor:pointer; transition:background 0.2s;">✕ Close</button>
+        </div>
+    </div>
+    <script>
+        async function openPhoneQrModal() {
+            const linkEl = document.getElementById('tunnelLinkText');
+            const qrImg = document.getElementById('qrCodeImg');
+            const modal = document.getElementById('phoneQrModal');
+            if (modal) modal.style.display = 'flex';
+            if (linkEl) linkEl.textContent = "Connecting to Cloudflare Tunnel...";
+            
+            let foundUrl = null;
+            let qrSource = '/api/tunnel-qr.svg';
+            
+            // Try local endpoint first
+            const endpoints = [
+                '/api/tunnel-url',
+                'http://rasp-pi.local:5000/api/tunnel-url',
+                'http://192.168.100.154:5000/api/tunnel-url'
+            ];
+            
+            for (const ep of endpoints) {
+                try {
+                    const res = await fetch(ep, { signal: AbortSignal.timeout(2500) });
+                    if (res.ok) {
+                        const d = await res.json();
+                        if (d && d.tunnel_url && d.tunnel_url.startsWith('https://')) {
+                            foundUrl = d.tunnel_url;
+                            if (ep.includes('://')) {
+                                const base = ep.substring(0, ep.indexOf('/api/'));
+                                qrSource = base + '/api/tunnel-qr.svg';
+                            }
+                            break;
+                        } else if (!foundUrl && d && d.local_url) {
+                            foundUrl = d.local_url;
+                        }
+                    }
+                } catch(e) {}
+            }
+            
+            if (foundUrl) {
+                if (linkEl) {
+                    linkEl.href = foundUrl;
+                    linkEl.textContent = foundUrl;
+                }
+                if (qrImg) {
+                    qrImg.src = qrSource + '?t=' + Date.now();
+                }
+            } else {
+                if (linkEl) linkEl.textContent = "Cloudflare Tunnel active on rasp-pi.local";
+            }
+        }
+        function closePhoneQrModal() {
+            const modal = document.getElementById('phoneQrModal');
+            if (modal) modal.style.display = 'none';
+        }
+    </script>
 </body>
 </html>
 
