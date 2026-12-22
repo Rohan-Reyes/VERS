@@ -1,17 +1,29 @@
 [Unit]
-Description=VERS Critical Infrastructure Monitor
-After=network.target mosquitto.service
+Description=VERS - Versatile Emergency Response System (Flask + MQTT)
+After=network-online.target mosquitto.service
+Wants=network-online.target mosquitto.service
 
 [Service]
 Type=simple
-User=rasp-pi
-WorkingDirectory=/home/rasp-pi/vers_project
-ExecStart=/home/rasp-pi/vers_project/venv/bin/python -u vers_system.py
+User=homelab
+Group=homelab
+WorkingDirectory=/home/homelab/vers_project
+ExecStart=/home/homelab/vers_project/venv/bin/python -u vers_system.py
+Environment=PYTHONUNBUFFERED=1
+Environment=VERS_HOST=127.0.0.1
+Environment=PORT=5000
+Environment=VERS_PUBLIC_URL=https://vers.aten-systems.site
+Environment=VERS_BEHIND_PROXY=1
+Environment=VERS_SECURE_COOKIE=1
 Restart=always
 RestartSec=5
+TimeoutStopSec=10
+KillMode=mixed
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
 StandardOutput=journal
 StandardError=journal
-Environment=PYTHONUNBUFFERED=1
 
 [Install]
 WantedBy=multi-user.target

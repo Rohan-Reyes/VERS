@@ -47,3 +47,7 @@ desktop.ini
 *.swp
 *.swo
 *~
+.bak-*/
+venv.pi-old/
+.kiosk_token
+data/tilecache/

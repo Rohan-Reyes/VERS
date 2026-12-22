@@ -4,11 +4,13 @@ import time
 from datetime import datetime, timezone
 
 import vers_bulletin
+import vers_gdacs
+import vers_seismic
 from flask import jsonify, render_template, request
 
 FRESH_SECONDS = 720
 LEVELS = ("Red", "Orange", "Yellow", "Advisory")
-ENDPOINTS = {"public_landing", "public_summary", "public_area_check"}
+ENDPOINTS = {"public_summary", "public_area_check"}
 
 
 def _in_ring(lon, lat, ring):
@@ -44,6 +46,11 @@ def register(app, warnings, feed_updates, db_connect):
                 "fresh": bool(last and time.time() - last < FRESH_SECONDS
                               and (name != "pagasa" or vers_bulletin.trustworthy())),
             }
+        last = vers_seismic.STATE["last_ok"]
+        feeds["usgs"] = {
+            "updated": datetime.fromtimestamp(last, timezone.utc).isoformat() if last else None,
+            "fresh": bool(last and time.time() - last < 2 * vers_seismic.STATE["every"] + 600),
+        }
         return feeds
 
     def rainfall(feature):
@@ -61,12 +68,8 @@ def register(app, warnings, feed_updates, db_connect):
             item = rainfall(feature)
             if item["level"] in groups and item["area"] not in groups[item["level"]]:
                 groups[item["level"]].append(item["area"])
-        cyclones = {}
-        for feature in (warnings.get("gdacs") or {}).get("features", []):
-            props = feature.get("properties", {})
-            if props.get("name"):
-                cyclones.setdefault(props["name"], {
-                    "name": props["name"], "level": props.get("alertlevel"), "country": props.get("country")})
+        # Only storms inside or approaching PAR; GDACS itself lists every basin.
+        cyclones = vers_gdacs.summary(warnings.get("gdacs"))
         conn = db_connect()
         try:
             # Only entries an operator recorded; automatic guesses are not published.
@@ -77,7 +80,7 @@ def register(app, warnings, feed_updates, db_connect):
             if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='seismic_events'").fetchone():
                 cutoff = int((time.time() - 30 * 86400) * 1000)
                 quakes = conn.execute(
-                    "SELECT magnitude, place, epoch_ms FROM seismic_events "
+                    "SELECT magnitude, place, epoch_ms, id FROM seismic_events "
                     "WHERE epoch_ms >= ? ORDER BY epoch_ms DESC LIMIT 5", (cutoff,)).fetchall()
         finally:
             conn.close()
@@ -85,9 +88,9 @@ def register(app, warnings, feed_updates, db_connect):
             "feeds": feed_state(),
             "bulletin": {k: vers_bulletin.INFO[k] for k in ("issued", "unmatched")},
             "rainfall": groups,
-            "cyclones": list(cyclones.values()),
+            "cyclones": cyclones,
             "suspension": dict(zip(("level", "scope", "reason", "issued_by", "timestamp"), suspension)) if suspension else None,
-            "earthquakes": [dict(zip(("magnitude", "place", "epoch_ms"), row)) for row in quakes],
+            "earthquakes": [dict(zip(("magnitude", "place", "epoch_ms", "id"), row)) for row in quakes],
         })
 
     def public_area_check():
@@ -106,4 +109,3 @@ def register(app, warnings, feed_updates, db_connect):
 
     app.add_url_rule("/api/public/summary", "public_summary", public_summary)
     app.add_url_rule("/api/public/area-check", "public_area_check", public_area_check, methods=["POST"])
-    app.add_url_rule("/welcome", "public_landing", lambda: render_template("landing.html"))

@@ -5,32 +5,27 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>VERS - Critical Infrastructure Monitor</title>
-    <!-- Resource Hints for CDN assets -->
-    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
-    <link rel="preconnect" href="https://unpkg.com" crossorigin>
-    <link rel="dns-prefetch" href="https://cdnjs.cloudflare.com">
-    <link rel="dns-prefetch" href="https://unpkg.com">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-    <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
-    <!-- Leaflet Velocity (Wind Animation) -->
-    <link rel="stylesheet" href="https://unpkg.com/leaflet-velocity/dist/leaflet-velocity.min.css" />
-    <script src="https://unpkg.com/leaflet-velocity/dist/leaflet-velocity.min.js"></script>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.css" />
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.1/socket.io.js"></script>
-    
+    <!-- All libraries are served from the Pi so the dashboard works without internet -->
+    <script src="/static/touch.js?v=1"></script>
+    <link rel="stylesheet" href="/static/vendor/fonts/inter/inter.css">
+    <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css" />
+    <script src="/static/vendor/leaflet/leaflet.js"></script>
+    <script src="/static/vendor/leaflet-heat/leaflet-heat.js"></script>
+    <link rel="stylesheet" href="/static/vendor/leaflet-velocity/leaflet-velocity.min.css" />
+    <script src="/static/vendor/leaflet-velocity/leaflet-velocity.min.js"></script>
+    <link rel="stylesheet" href="/static/vendor/leaflet-draw/leaflet.draw.css" />
+    <script src="/static/vendor/leaflet-draw/leaflet.draw.js"></script>
+    <script src="/static/vendor/socket.io/socket.io.min.js"></script>
+
     <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="/static/icon-180.png">
-    <link rel="stylesheet" href="/static/style.css?v=20261201c">
+    <link rel="stylesheet" href="/static/style.css?v=20261211c">
+    <link rel="stylesheet" href="/static/theme.css?v=10">
 </head>
 <body>
     <div id="toastContainer" style="position: fixed; top: 20px; left: 50%; transform: translateX(-50%); z-index: 9999; display: flex; flex-direction: column; gap: 10px; width: 320px; pointer-events: none;"></div>
     <div id="topbar">
-        <h1>VERS - Critical Infrastructure Monitor</h1>
+        <a class="brand-mark" href="/" title="VERS home page"><img src="/static/icon.svg" alt="" width="44" height="44"><span class="brand-word">VERS</span><span class="area-chip" title="Area code of this station">__AREA_CODE__</span></a>
         <div class="topbar-center">
             <div class="timestamp" id="timestamp">--:--:--</div>
             <div id="playbackControls" style="display: none; align-items: center; gap: 10px; margin-right: 15px;">
@@ -40,35 +35,37 @@
 
 
 
-            <div class="status-badge" id="statusBadge">CONNECTING...</div>
-            <span id="connBanner" style="color:#fa0;">📶 CONNECTING</span>
+            <div class="status-badge" id="statusBadge" data-state="connecting">Connecting</div>
+            <span id="connBanner" style="color:#ffb020;">Connecting</span>
         </div>
         <div class="topbar-right">
             <div id="desktopTopbarControls" style="display: flex; gap: 8px; align-items: center; justify-content: flex-end; flex-wrap: nowrap;">
-                <!-- Always visible: public controls -->
-                <a href="/report" class="btn btn-cyan">📢 Report Incident</a>
-                <button id="hazardHunterBtn" onclick="toggleHazardHunter()" class="btn btn-green">🎯 Hazard Assessment</button>
-                <button id="seismicToggleBtn" onclick="toggleSeismicMode()" class="btn btn-purple" style="background: rgba(30,167,255,0.2); color: #62c4ff; border: 1px solid #1ea7ff;">🌋 Seismic Activity</button>
-                <button id="phoneQrBtn" onclick="openPhoneQrModal()" class="btn btn-purple" style="background: rgba(30,167,255,0.2); color: #62c4ff; border: 1px solid #1ea7ff;">📱 Phone Access</button>
-                
-                
-                <!-- Operator-only controls (hidden until login) -->
+                <!-- Public tools -->
+                <a href="/report" class="btn tb-relay">Report incident</a>
+                <button id="hazardHunterBtn" onclick="toggleHazardHunter()" class="btn">Hazard check</button>
+                <button id="seismicToggleBtn" onclick="toggleSeismicMode()" class="btn">Seismic activity</button>
+                <button id="phoneQrBtn" onclick="openPhoneQrModal()" class="btn">Phone access</button>
+
+                <!-- Operator tools (hidden until sign-in) -->
                 <span id="operatorControls" style="display: none; gap: 8px; align-items: center;">
-                    <button id="playbackToggleBtn" onclick="togglePlaybackMode()" class="btn btn-orange">⏮ Playback Mode</button>
-                    
+                    <span class="tb-sep" aria-hidden="true"></span>
+                    <button id="rewindToggleBtn" onclick="versRewind.toggle()" class="btn tb-caution">Rewind</button>
+                    <button id="playbackToggleBtn" onclick="togglePlaybackMode()" class="btn tb-caution">Playback</button>
+                    <span class="tb-sep" aria-hidden="true"></span>
                     <div class="ql-dropdown">
-                        <button class="btn btn-gray" onclick="document.getElementById('opMobileDropdown').classList.toggle('open')">☰ Operator Menu</button>
+                        <button class="btn" onclick="document.getElementById('opMobileDropdown').classList.toggle('open')">Menu</button>
                         <div id="opMobileDropdown" class="ql-dropdown-menu">
-                            <div class="ql-section">Operator Controls</div>
-                            <a href="#" onclick="document.getElementById('opMobileDropdown').classList.remove('open'); openSettings(); return false;" class="ql-link">⚙️ Settings</a>
-                            <a href="#" onclick="document.getElementById('opMobileDropdown').classList.remove('open'); testVoice(); return false;" class="ql-link">🔊 Test Voice</a>
-                            <a href="/logout" class="ql-link" style="color: #ff4757; font-weight: 700;">🔓 Logout</a>
+                            <div class="ql-section">Operator tools</div>
+                            <a href="#" onclick="document.getElementById('opMobileDropdown').classList.remove('open'); openSettings(); return false;" class="ql-link">Settings</a>
+                            <a href="#" onclick="document.getElementById('opMobileDropdown').classList.remove('open'); testVoice(); return false;" class="ql-link">Test voice alerts</a>
+                            <a href="/" class="ql-link">VERS home page</a>
+                            <a href="/logout" class="ql-link" style="color: #ff4757; font-weight: 700;">Sign out</a>
                         </div>
                     </div>
                 </span>
-                
+
                 <!-- Login button (visible only when not logged in) -->
-                <a href="/login" id="loginBtn" class="btn btn-orange" style="background: rgba(255,170,0,0.15); color: #fa0; border: 1px solid #fa0;">🔐 Operator Login</a>
+                <a href="/login" id="loginBtn" class="btn">Operator sign-in</a>
             </div>
 
             <!-- Mobile Master Menu Toggle (Hidden on Desktop) -->
@@ -102,26 +99,34 @@
         <div id="leftpanel">
             <div class="mobile-drawer-header">
                 <span class="drawer-title">🚨 Alerts & Monitoring</span>
-                <button class="drawer-close-btn" onclick="closeMobilePanels()">✕ Close</button>
+                <button class="drawer-close-btn" onclick="closeMobilePanels()">Close</button>
             </div>
             <div class="card">
-                <h3>Global Status & Alerts</h3>
+                <h3>Alerts</h3>
                 <div id="alerts" style="max-height: 250px; overflow-y: auto;">
                     <div id="nodata">No active alerts</div>
                 </div>
             </div>
             
             <div class="card" style="margin-top: 15px;">
-                <h3>🔍 Monitoring (Risk & Threats)</h3>
+                <h3>Warnings and threats</h3>
                 <div id="monitoringList" style="max-height: 200px; overflow-y: auto; font-size: 13px;">
                     <div id="nodata_monitoring" style="color: #9fb8ab; text-align: center; padding: 10px;">Scanning for threats...</div>
                 </div>
             </div>
             <div class="card operator-only">
-                <h3>📢 Operator Broadcast</h3>
+                <h3>Broadcast to nodes</h3>
                 <div style="display: flex; gap: 8px; margin-top: 10px;">
                     <input type="text" id="broadcastInput" style="flex: 1;" placeholder="Type broadcast message...">
                     <button onclick="sendBroadcast()" class="btn btn-cyan">Send</button>
+                </div>
+                <div style="display: flex; gap: 8px; margin-top: 8px; align-items: center;">
+                    <select id="broadcastLevel" title="How urgent the message is on the node screens" style="flex: 1;">
+                        <option value="1">Info (clears in 60 s)</option>
+                        <option value="2">Warning (clears in 3 min)</option>
+                        <option value="3">Emergency (until acknowledged)</option>
+                    </select>
+                    <button onclick="clearNodeBroadcast()" class="btn btn-gray" title="Remove the message from every node screen">Clear nodes</button>
                 </div>
             </div>
             <!-- Node cards injected here -->
@@ -163,47 +168,48 @@
 
         <div id="rightpanel">
             <div class="mobile-drawer-header">
-                <span class="drawer-title">📡 Nodes & Operations</span>
-                <button class="drawer-close-btn" onclick="closeMobilePanels()">✕ Close</button>
+                <span class="drawer-title">Nodes and operations</span>
+                <button class="drawer-close-btn" onclick="closeMobilePanels()">Close</button>
             </div>
             <div class="operator-only" style="display: flex; gap: 8px;">
-                <button class="btn btn-red" style="flex: 1; height: 34px;" onclick="triggerEmergency()">🚨 MANUAL EMERGENCY</button>
-                <button class="btn btn-gray" style="flex: 1; height: 34px;" onclick="clearEmergency()">✓ CLEAR</button>
+                <button class="btn btn-red" style="flex: 1; height: 34px;" onclick="triggerEmergency()">Raise manual emergency</button>
+                <button class="btn btn-gray" style="flex: 1; height: 34px;" onclick="clearEmergency()">Clear emergency</button>
             </div>
 
             <!-- Operator: Live Statistics -->
-            <div class="card operator-only" id="statsCard">
-                <h3>📊 Live Statistics</h3>
+            <div class="card operator-only stats-card" id="statsCard">
+                <h3>Live statistics</h3>
                 <div class="sensor-row">
-                    <span class="sensor-label">Connected Now</span>
-                    <span class="sensor-value" id="connectedNow" style="color: #1ea7ff; font-size: 16px;">0</span>
+                    <span class="sensor-label">People viewing now</span>
+                    <span class="sensor-value" id="connectedNow">0</span>
                 </div>
                 <div class="sensor-row">
-                    <span class="sensor-label">Total Connections (Session)</span>
+                    <span class="sensor-label">Visits since start-up</span>
                     <span class="sensor-value" id="totalConns">0</span>
                 </div>
                 <div class="sensor-row">
-                    <span class="sensor-label">Reports Received</span>
+                    <span class="sensor-label">Public reports</span>
                     <span class="sensor-value" id="reportsCount">0</span>
                 </div>
                 <div class="sensor-row">
-                    <span class="sensor-label">Sensor Alerts</span>
+                    <span class="sensor-label">Sensor alerts</span>
                     <span class="sensor-value" id="alertsCount">0</span>
                 </div>
-                <div style="margin-top: 12px;">
+                <div class="stats-range">
+                    <label for="statsRange">Period</label>
                     <select id="statsRange" onchange="loadStats()" style="width: 100%;">
-                        <option value="1">Last 1 Hour</option>
-                        <option value="6">Last 6 Hours</option>
-                        <option value="24" selected>Last 24 Hours</option>
-                        <option value="168">Last 7 Days</option>
-                        <option value="720">Last 30 Days</option>
+                        <option value="1">Last hour</option>
+                        <option value="6">Last 6 hours</option>
+                        <option value="24" selected>Last 24 hours</option>
+                        <option value="168">Last 7 days</option>
+                        <option value="720">Last 30 days</option>
                     </select>
                 </div>
             </div>
 
             <!-- Operator: Reports Inbox -->
             <div class="card operator-only" id="reportsCard">
-                <h3>📋 Public Reports Inbox</h3>
+                <h3>Public reports</h3>
                 <div id="reportsInbox" style="max-height: 250px; overflow-y: auto; font-size: 13px;">
                     <div style="color: #9fb8ab; text-align: center; padding: 10px;">Loading reports...</div>
                 </div>
@@ -211,9 +217,9 @@
 
             <!-- Operator: System Health -->
             <div class="card operator-only" id="system_health_card">
-                <h3>System Health</h3>
+                <h3>System health</h3>
                 <div class="sensor-row">
-                    <span class="sensor-label">Socket Server</span>
+                    <span class="sensor-label">Live connection</span>
                     <span class="sensor-value" id="socketStatus">Connecting... <span class="sensor-status status-warning"></span></span>
                 </div>
                 <div class="sensor-row">
@@ -223,14 +229,14 @@
                 <hr style="border: 0; border-top: 1px solid #1c3a2b; margin: 10px 0;">
                 <div class="sensor-row" style="align-items: center; justify-content: flex-start; gap: 8px;">
                     <input type="checkbox" id="toggleServices" onchange="toggleEmergencyServicesOverlay(this.checked)" style="accent-color: #1ea7ff; width: 14px; height: 14px; cursor: pointer;">
-                    <label for="toggleServices" style="color: #e8fff1; font-size: 13px; cursor: pointer; user-select: none;">🌐 Show Emergency Services (Blue Dots)</label>
+                    <label for="toggleServices" style="color: #e8fff1; font-size: 13px; cursor: pointer; user-select: none;">Show emergency services on the map</label>
                 </div>
             </div>
 
             <!-- PUBLIC: Information & Quick Assessment -->
             <div class="public-only" id="publicInfoPanel">
                 <div class="card">
-                    <h3>ℹ️ How This Dashboard Works</h3>
+                    <h3>How this dashboard works</h3>
                     <div style="font-size: 13px; color: #a9c4b7; line-height: 1.6;">
                         <p style="margin-bottom: 8px;">This is a <strong style="color: #00ff66;">real-time disaster monitoring dashboard</strong> powered by VERS (Versatile Emergency Response System).</p>
                         <div style="margin-bottom: 6px;"><span style="color: #ff5050;">●</span> <strong style="color: #e8fff1;">Red zones</strong> = Severe flooding / Red rainfall warning</div>
@@ -243,14 +249,14 @@
                 </div>
 
                 <div class="card" style="margin-top: 12px;">
-                    <h3>🎯 Quick Hazard Assessment</h3>
+                    <h3>Quick hazard check</h3>
                     <p style="font-size: 13px; color: #a9c4b7; margin-bottom: 10px;">Check the current risk level at your exact location</p>
                     <button onclick="runHazardAssessment()" id="hazardAssessBtn" class="btn btn-cyan" style="width: 100%;">📍 Assess My Location Now</button>
                     <div id="hazardResults" style="margin-top: 12px; display: none;"></div>
                 </div>
 
                 <div class="card" style="margin-top: 12px;">
-                    <h3>📢 Report a Disaster</h3>
+                    <h3>Report a disaster</h3>
                     <p style="font-size: 13px; color: #a9c4b7; margin-bottom: 10px;">See something dangerous? Help your community by reporting it with photo evidence and GPS location.</p>
                     <a href="/report" style="display: block; width: 100%; padding: 12px; background: #00ff66; color: #000; border: none; border-radius: 6px; font-size: 13px; font-weight: bold; cursor: pointer; text-align: center; text-decoration: none; box-sizing: border-box;">📸 Submit Incident Report</a>
                 </div>
@@ -264,17 +270,17 @@
     <div id="mobileMenuDrawer">
         <div class="mobile-drawer-header">
             <span class="drawer-title">☰ Navigation & Tools</span>
-            <button class="drawer-close-btn" onclick="closeMobilePanels()">✕ Close</button>
+            <button class="drawer-close-btn" onclick="closeMobilePanels()">Close</button>
         </div>
         <div class="card" style="margin-bottom:10px;">
-            <h3>Public Tools</h3>
+            <h3>Public tools</h3>
             <div style="display:flex; flex-direction:column; gap:8px;">
                 <a href="/report" class="btn btn-cyan" style="width:100%; text-align:center;">📢 Report Incident</a>
                 <button onclick="closeMobilePanels(); toggleHazardHunter();" class="btn btn-green" style="width:100%;">🎯 Hazard Assessment</button>
             </div>
         </div>
         <div class="card operator-only" style="margin-bottom:10px;">
-            <h3>Operator Controls</h3>
+            <h3>Operator tools</h3>
             <div style="display:flex; flex-direction:column; gap:8px;">
                 <button onclick="closeMobilePanels(); openSettings();" class="btn btn-gray" style="width:100%;">⚙️ System Settings</button>
                 <button onclick="closeMobilePanels(); togglePlaybackMode();" class="btn btn-orange" style="width:100%;">⏮ Playback Mode</button>
@@ -512,10 +518,10 @@
                 <div class="setting-item">
                     <label>Time Range</label>
                     <select id="analytics_hours">
-                        <option value="1">Last 1 Hour</option>
-                        <option value="6">Last 6 Hours</option>
-                        <option value="24">Last 24 Hours</option>
-                        <option value="168">Last 7 Days</option>
+                        <option value="1">Last hour</option>
+                        <option value="6">Last 6 hours</option>
+                        <option value="24">Last 24 hours</option>
+                        <option value="168">Last 7 days</option>
                     </select>
                 </div>
                 <div id="analytics_summary" style="background:#060b09; border:1px solid #1c3a2b; border-radius:6px; padding:12px; margin-bottom:16px; font-size:13px; display:none;">
@@ -605,64 +611,50 @@
                 filtered = reports.filter(r => r.status === 'verified');
             }
 
-            const headerControls = `
-                <div style="display: flex; gap: 6px; margin-bottom: 10px;">
-                    <button class="report-filter-btn" onclick="setReportFilter('all')" style="flex:1; padding: 4px 6px; font-size: 11px; font-weight: 700; border-radius: 4px; border: none; cursor: pointer; background: ${currentReportFilter === 'all' ? '#1ea7ff' : '#1e293b'}; color: ${currentReportFilter === 'all' ? '#000' : '#a9c4b7'};">All (${reports.length})</button>
-                    <button class="report-filter-btn" onclick="setReportFilter('unverified')" style="flex:1; padding: 4px 6px; font-size: 11px; font-weight: 700; border-radius: 4px; border: none; cursor: pointer; background: ${currentReportFilter === 'unverified' ? '#ff4757' : '#1e293b'}; color: ${currentReportFilter === 'unverified' ? '#fff' : '#a9c4b7'};">⚠️ Pending (${pendingCount})</button>
-                    <button class="report-filter-btn" onclick="setReportFilter('verified')" style="flex:1; padding: 4px 6px; font-size: 11px; font-weight: 700; border-radius: 4px; border: none; cursor: pointer; background: ${currentReportFilter === 'verified' ? '#00ff66' : '#1e293b'}; color: ${currentReportFilter === 'verified' ? '#000' : '#a9c4b7'};">✅ Verified (${verifiedCount})</button>
-                </div>
-            `;
+            const filterBtn = (key, label, count) =>
+                `<button type="button" class="rp-filter${currentReportFilter === key ? ' is-on' : ''}" data-f="${key}" onclick="setReportFilter('${key}')">${label} <b>${count}</b></button>`;
+            const headerControls = `<div class="rp-filters" role="group" aria-label="Filter reports">
+                    ${filterBtn('all', 'All', reports.length)}${filterBtn('unverified', 'Pending', pendingCount)}${filterBtn('verified', 'Verified', verifiedCount)}
+                </div>`;
 
             if (filtered.length === 0) {
-                inbox.innerHTML = headerControls + '<div style="color: #64748b; text-align: center; padding: 16px; font-size: 12px;">No reports in this view</div>';
+                const emptyMsg = currentReportFilter === 'unverified' ? 'Nothing waiting for review.'
+                    : (currentReportFilter === 'verified' ? 'No verified reports yet.' : 'No public reports in this period. They appear here as soon as someone sends one from the report page.');
+                inbox.innerHTML = headerControls + `<div class="rp-empty">${emptyMsg}</div>`;
                 return;
             }
 
             const typeColors = {
-                'Fire': '#ff3838', 'Earthquake Damage': '#e67e22', 'Landslide': '#964B00',
-                'Collapsed Bridge': '#e74c3c', 'Flood': '#1ea7ff', 'Road Blocked': '#f39c12',
-                'Structural Damage': '#c0392b', 'Stranded Persons': '#ff5050',
-                'Fallen Tree': '#2ecc71', 'Power Outage': '#f1c40f', 'Other': '#62c4ff'
-            };
-
-            const typeEmojis = {
-                'Fire': '🔥', 'Earthquake Damage': '🏚️', 'Landslide': '⛰️',
-                'Collapsed Bridge': '🌉', 'Flood': '🌊', 'Road Blocked': '🚧',
-                'Structural Damage': '🏢', 'Stranded Persons': '🆘',
-                'Fallen Tree': '🌳', 'Power Outage': '⚡', 'Other': '⚠️'
+                'Fire': '#ff4757', 'Earthquake Damage': '#ff8a3d', 'Landslide': '#c08a4b',
+                'Collapsed Bridge': '#ff4757', 'Flood': '#1ea7ff', 'Road Blocked': '#ffb020',
+                'Structural Damage': '#ff8a3d', 'Stranded Persons': '#ff4757',
+                'Fallen Tree': '#00ff66', 'Power Outage': '#ffd23f', 'Other': '#9fb8ab'
             };
 
             const itemsHtml = filtered.map(r => {
-                const color = typeColors[r.report_type] || '#1ea7ff';
-                const emoji = typeEmojis[r.report_type] || '⚠️';
+                const color = typeColors[r.report_type] || '#9fb8ab';
                 const isVer = (r.status === 'verified');
                 const hasCoords = (r.lat && r.lon && r.lat !== 0);
-                const timeStr = r.timestamp ? new Date(r.timestamp).toLocaleString() : '';
-                const imgTag = r.image_path ? `<a href="${r.image_path}" target="_blank" style="color: #38bdf8; font-size: 11px; font-weight:600;">📷 Photo</a>` : '';
+                const timeStr = r.timestamp ? new Date(r.timestamp).toLocaleString('en-PH', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
                 const fwdText = `VERS ALERT: ${r.report_type} at ${timeStr}. ${r.description}. GPS: ${r.lat},${r.lon}`;
                 const fwdLink = `sms:?body=${encodeURIComponent(fwdText)}`;
 
                 return `
-                    <div style="padding: 10px; margin-bottom: 8px; border-radius: 6px; background: #0f172a; border: 1px solid #1e293b; border-left: 4px solid ${color}; box-shadow: 0 2px 6px rgba(0,0,0,0.3);">
-                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
-                            <strong style="color: ${color}; font-size: 13px;">${emoji} ${escapeVersHtml(r.report_type)}</strong>
-                            <span style="font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 4px; color: ${isVer ? '#000' : '#fff'}; background: ${isVer ? '#00ff66' : '#ff4757'};">
-                                ${isVer ? 'VERIFIED' : 'PENDING'}
-                            </span>
+                    <article class="rp-item" style="--rp:${color}">
+                        <div class="rp-head">
+                            <strong class="rp-type">${escapeVersHtml(r.report_type)}</strong>
+                            <span class="rp-status" data-v="${isVer ? 1 : 0}">${isVer ? 'Verified' : 'Pending'}</span>
                         </div>
-                        <div style="color: #cbd5e1; font-size: 12px; margin: 4px 0; line-height: 1.4;">${escapeVersHtml(r.description)}</div>
-                        <div style="font-size: 11px; color: #64748b; margin-bottom: 8px;">
-                            ${escapeVersHtml(r.reporter_name || 'Anonymous Citizen')} · ${timeStr}
+                        <p class="rp-desc">${escapeVersHtml(r.description)}</p>
+                        <div class="rp-meta">${escapeVersHtml(r.reporter_name || 'Anonymous')}, ${timeStr}</div>
+                        <div class="rp-actions">
+                            ${hasCoords ? `<button type="button" class="rp-btn" onclick="locatePublicReport(${r.id})">Show on map</button>` : ''}
+                            ${!isVer ? `<button type="button" class="rp-btn rp-primary" onclick="verifyReport(${r.id})">Verify</button>` : ''}
+                            <button type="button" class="rp-btn" onclick="dismissReport(${r.id})">Dismiss</button>
+                            ${r.image_path ? `<a class="rp-link" href="${r.image_path}" target="_blank" rel="noopener">Photo</a>` : ''}
+                            <a class="rp-link rp-sms" href="${fwdLink}">Forward by SMS</a>
                         </div>
-                        <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap; border-top: 1px solid #1e293b; padding-top: 6px;">
-                            ${hasCoords ? `<button onclick="locatePublicReport(${r.id})" style="background: rgba(0,188,212,0.15); color: #38bdf8; border: 1px solid #1ea7ff; border-radius: 4px; padding: 3px 8px; font-size: 11px; font-weight: 700; cursor: pointer;">🎯 Locate on Map</button>` : ''}
-                            ${!isVer ? `<button onclick="verifyReport(${r.id})" style="background: #00ff66; color: #000; border: none; border-radius: 4px; padding: 3px 8px; font-size: 11px; font-weight: 700; cursor: pointer;">✅ Verify</button>` : ''}
-                            <button onclick="dismissReport(${r.id})" style="background: #334155; color: #a9c4b7; border: none; border-radius: 4px; padding: 3px 8px; font-size: 11px; cursor: pointer;">❌ Dismiss</button>
-                            ${imgTag}
-                            <a href="${fwdLink}" style="color: #00ff66; font-size: 11px; font-weight: bold; text-decoration: none; margin-left: auto;">📲 SMS</a>
-                        </div>
-                    </div>
-                `;
+                    </article>`;
             }).join('');
 
             inbox.innerHTML = headerControls + itemsHtml;
@@ -723,7 +715,10 @@
             setInterval(loadStats, 30000);
         }
     </script>
-    <script src="/static/app.js?v=20261201c"></script>
+    <script src="/static/app.js?v=20261212a"></script>
+    <script src="/static/rewind.js?v=20261211c"></script>
+    <script src="/static/alert-audio.js?v=1"></script>
+    <script src="/static/vkbd.js?v=1"></script>
 
     <!-- Phone Access / Judge QR Code Modal -->
     <div id="phoneQrModal" style="display:none; position:fixed; z-index:99999; left:0; top:0; width:100%; height:100%; background:rgba(0,0,0,0.85); backdrop-filter:blur(8px); align-items:center; justify-content:center; touch-action:manipulation;">
@@ -741,7 +736,7 @@
                 <a id="tunnelLinkText" href="#" target="_blank" style="color:#f1f5f9; font-family:monospace; font-size:12px; word-break:break-all; text-decoration:none; display:block; line-height:1.4;">Loading Cloudflare link...</a>
             </div>
             
-            <button onclick="closePhoneQrModal()" style="width:100%; padding:12px 0; border-radius:10px; font-weight:700; font-size:14px; background:#334155; color:#f8fafc; border:none; cursor:pointer; transition:background 0.2s;">✕ Close</button>
+            <button onclick="closePhoneQrModal()" style="width:100%; padding:12px 0; border-radius:10px; font-weight:700; font-size:14px; background:#334155; color:#f8fafc; border:none; cursor:pointer; transition:background 0.2s;">Close</button>
         </div>
     </div>
     <script>

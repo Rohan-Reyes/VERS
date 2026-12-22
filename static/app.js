@@ -138,11 +138,11 @@ const OWM_API_KEY = "__OWM_API_KEY__";
         function setConnBanner(isOnline) {
             const b = document.getElementById('connBanner');
             if (isOnline) {
-                b.textContent = '🌐 ONLINE';
+                b.textContent = 'Online';
                 b.style.color = '#00ff66';
                 b.classList.remove('offline-pulse');
             } else {
-                b.textContent = ' OFFLINE MODE';
+                b.textContent = 'Offline mode';
                 b.style.color = '#fa0';
                 b.classList.add('offline-pulse');
             }
@@ -379,17 +379,25 @@ const OWM_API_KEY = "__OWM_API_KEY__";
             fetch('/api/broadcast', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({message: message})
+                body: JSON.stringify({message: message, level: parseInt((document.getElementById('broadcastLevel') || {}).value || '1', 10)})
             })
             .then(res => res.json())
             .then(data => {
                 if (data.status === 'ok') {
                     input.value = '';
+                    showToast(data.nodes_sent ? 'Broadcast sent to dashboards and field nodes.' : 'Broadcast sent to dashboards (MQTT offline: nodes not reached).');
                 } else {
-                    alert('Broadcast error: ' + data.message);
+                    showToast('Broadcast error: ' + data.message);   // no alert(): it would freeze the kiosk
                 }
             })
             .catch(e => console.warn('Broadcast send failed', e));
+        }
+
+        function clearNodeBroadcast() {
+            fetch('/api/broadcast/clear', { method: 'POST' })
+                .then(res => res.json())
+                .then(data => showToast(data.nodes_sent ? 'Message cleared from node screens.' : 'Could not reach the nodes (MQTT offline).'))
+                .catch(e => console.warn('Broadcast clear failed', e));
         }
 
         let nodeHistory = {};
@@ -605,7 +613,7 @@ const OWM_API_KEY = "__OWM_API_KEY__";
         ];
 
         window.addEventListener('load', function() {
-            let savedState = { lat: 14.520595, lng: 121.073539, zoom: 16, baseMap: "Google Dark Roads" };
+            let savedState = { lat: 14.520595, lng: 121.073539, zoom: 16, baseMap: "Google Hybrid" };
             try { 
                 const savedStr = localStorage.getItem('vers_map_state');
                 if (savedStr) {
@@ -627,7 +635,7 @@ const OWM_API_KEY = "__OWM_API_KEY__";
                 attribution: '&copy; Google Maps (Satellite)',
                 maxZoom: 20
             });
-            const googleHybrid = L.tileLayer('https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', {
+            const googleHybrid = L.tileLayer('/tiles/hybrid/{z}/{x}/{y}.jpg', {  // cached on the Pi (see hybrid_tile)
                 attribution: '&copy; Google Maps (Hybrid)',
                 maxZoom: 20
             });
@@ -677,7 +685,8 @@ const OWM_API_KEY = "__OWM_API_KEY__";
                 "Offline Backup (Taguig)": localOfflineRoads
             };
 
-            const selectedBaseMap = baseMaps[savedState.baseMap] || (savedState.baseMap === "Google Roads" ? googleDarkRoads : null) || googleDarkRoads;
+            if (!localStorage.getItem('vers_hybrid_default_v1')) { savedState.baseMap = 'Google Hybrid'; localStorage.setItem('vers_hybrid_default_v1', '1'); }
+            const selectedBaseMap = baseMaps[savedState.baseMap] || googleHybrid;
             selectedBaseMap.addTo(map);
 
             const overlayMaps = {
@@ -955,8 +964,41 @@ const OWM_API_KEY = "__OWM_API_KEY__";
                 [14.4833, 121.0500], [14.4000, 121.0333], [14.2333, 121.0500]
             ];
 
-            const wvFaultLayer = L.polyline(WEST_VALLEY_FAULT, {color: 'red', weight: 3, dashArray: '10, 10'}).bindTooltip('West Valley Fault Line (Approx)', {sticky: true});
-            overlayMaps["⚠️ West Valley Fault"] = wvFaultLayer;
+            // Fault lines: GEM Global Active Faults Database, Philippines catalogue + plate boundaries.
+            let FAULT_LINES = [];   // [{name, slip, kind, pts:[[lat,lng],...]}]
+            const faultLayer = L.geoJSON(null, {
+                style: f => f.properties.kind === 'plate'
+                    ? { color: '#c77dff', weight: 2.5, opacity: 0.85, dashArray: '2, 6' }
+                    : { color: '#ff3b3b', weight: 2.5, opacity: 0.9, dashArray: '10, 6' },
+                onEachFeature: (f, layer) => {
+                    const faultInfo = `<b>${f.properties.name}</b>${f.properties.slip ? '<br>' + f.properties.slip : ''}<br><span style="font-size:11px;color:#9fb">${f.properties.src}</span>`;
+                    layer.bindTooltip(faultInfo, { sticky: true });
+                    layer.bindPopup(faultInfo);   // tap on touch screens
+                }
+            });
+            fetch('/static/faults_ph.geojson?v=1').then(r => r.json()).then(fc => {
+                faultLayer.addData(fc);
+                fc.features.forEach(f => f.geometry.coordinates.forEach(line =>
+                    FAULT_LINES.push({ name: f.properties.name, kind: f.properties.kind, pts: line.map(c => [c[1], c[0]]) })));
+            }).catch(e => console.log('Fault lines load error', e));
+            overlayMaps["〰️ Fault Lines (PH)"] = faultLayer;
+            function nearestFault(latlng, kind) {
+                // Distance to the closest segment, on a local flat projection (good to well under 1% here).
+                let best = { d: Infinity, name: '' };
+                const k = Math.cos(latlng.lat * Math.PI / 180) * 111.32, kl = 110.57;
+                FAULT_LINES.forEach(fl => {
+                    if (kind && fl.kind !== kind) return;
+                    for (let i = 0; i < fl.pts.length - 1; i++) {
+                        const ax = (fl.pts[i][1] - latlng.lng) * k, ay = (fl.pts[i][0] - latlng.lat) * kl;
+                        const bx = (fl.pts[i + 1][1] - latlng.lng) * k, by = (fl.pts[i + 1][0] - latlng.lat) * kl;
+                        const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
+                        const t = L2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L2)) : 0;
+                        const d = Math.hypot(ax + t * dx, ay + t * dy);
+                        if (d < best.d) best = { d, name: fl.name };
+                    }
+                });
+                return best;
+            }
             
             const volcanoLayer = L.layerGroup();
             PH_VOLCANOES.forEach(v => {
@@ -970,17 +1012,15 @@ const OWM_API_KEY = "__OWM_API_KEY__";
                 hazardModeActive = !hazardModeActive;
                 const btn = document.getElementById('hazardHunterBtn');
                 if(hazardModeActive) {
-                    btn.style.background = '#00ff66';
-                    btn.style.color = '#000';
+                    btn.classList.add('is-active');
                     document.getElementById('map').style.cursor = 'crosshair';
-                    showToast('Hazard Hunter Mode ACTIVE. Click anywhere on the map to run a site-specific risk assessment.');
+                    showToast('Hazard check is on. Tap the map to assess a spot.');
                 } else {
-                    btn.style.background = '#1c3a2b';
-                    btn.style.color = '#00ff66';
+                    btn.classList.remove('is-active');
                     document.getElementById('map').style.cursor = '';
                     if(hazardMarker) map.removeLayer(hazardMarker);
                     if(hazardCircle) map.removeLayer(hazardCircle);
-                    showToast('Hazard Hunter Mode Disabled.');
+                    showToast('Hazard check is off.');
                 }
             };
 
@@ -990,11 +1030,8 @@ const OWM_API_KEY = "__OWM_API_KEY__";
                 if(hazardMarker) map.removeLayer(hazardMarker);
                 if(hazardCircle) map.removeLayer(hazardCircle);
                 
-                let minFaultDist = Infinity;
-                WEST_VALLEY_FAULT.forEach(coord => {
-                    const d = map.distance(e.latlng, L.latLng(coord[0], coord[1]));
-                    if(d < minFaultDist) minFaultDist = d;
-                });
+                const nf = nearestFault(e.latlng, 'fault');
+                const minFaultDist = nf.d * 1000;
                 
                 let minVolcDist = Infinity;
                 let nearestVolc = "";
@@ -1019,7 +1056,7 @@ const OWM_API_KEY = "__OWM_API_KEY__";
                             <h3 style="color:#1ea7ff; margin-bottom:8px; border-bottom:1px solid #1ea7ff; padding-bottom:4px;">🎯 Hazard Assessment</h3>
                             <strong>Location:</strong> ${e.latlng.lat.toFixed(4)}, ${e.latlng.lng.toFixed(4)}<br><br>
                             <strong>〰️ Nearest Active Fault:</strong><br>
-                            West Valley Fault: ${faultKm} km<br>
+                            ${nf.name || 'Fault data loading'}: ${faultKm} km<br>
                             Risk: ${faultRisk}<br><br>
                             <strong>🌋 Nearest Volcano:</strong><br>
                             ${nearestVolc}: ${volcKm} km<br>
@@ -1029,7 +1066,33 @@ const OWM_API_KEY = "__OWM_API_KEY__";
                     `).openPopup();
             });
 
-            L.control.layers(baseMaps, overlayMaps).addTo(map);
+            // Big click-to-open layer picker (the stock hover control was too small to hit).
+            const LayersButton = L.Control.extend({
+                options: { position: 'topright' },
+                onAdd: function() {
+                    const btn = L.DomUtil.create('button', 'vers-layers-btn');
+                    btn.type = 'button';
+                    btn.innerHTML = 'Map layers';
+                    btn.setAttribute('aria-expanded', 'false');
+                    L.DomEvent.disableClickPropagation(btn);
+                    L.DomEvent.on(btn, 'click', function(ev) { L.DomEvent.preventDefault(ev); toggleLayersPanel(); });
+                    return btn;
+                }
+            });
+            const layersButton = new LayersButton().addTo(map);
+            const layersCtl = L.control.layers(baseMaps, overlayMaps, { collapsed: false, position: 'topright' }).addTo(map);
+            const layersPanel = layersCtl.getContainer();
+            layersPanel.classList.add('vers-layers');
+            L.DomEvent.disableScrollPropagation(layersPanel);
+            function toggleLayersPanel(force) {
+                const open = typeof force === 'boolean' ? force : !layersPanel.classList.contains('open');
+                layersPanel.classList.toggle('open', open);
+                const b = layersButton.getContainer();
+                b.classList.toggle('active', open);
+                b.setAttribute('aria-expanded', String(open));
+                b.innerHTML = open ? 'Close layers' : 'Map layers';
+            }
+            document.addEventListener('keydown', function(ev) { if (ev.key === 'Escape') toggleLayersPanel(false); });
 
             function saveMapState() {
                 const center = map.getCenter();
@@ -1392,14 +1455,17 @@ const OWM_API_KEY = "__OWM_API_KEY__";
             // Initial fetch from backend cache (Instant)
             fetch('/api/warnings')
                 .then(r => r.json())
-                .then(res => renderWarnings(res.data))
+                .then(res => { if (!window.versRewindActive) renderWarnings(res.data); })
                 .catch(e => console.log("Warnings load error", e));
                 
             // Listen for background polling updates
             socket.on('warnings_update', function(data) {
                 console.log("Received warnings update from background thread");
+                if (window.versRewindActive) return;  // a historical replay is on screen
                 renderWarnings(data);
             });
+            window.__versRenderWarnings = renderWarnings;
+            window.__versMap = map;
 
             // Live Precipitation Hover Display
             const precipControl = L.control({position: 'topright'});
@@ -1480,7 +1546,7 @@ const OWM_API_KEY = "__OWM_API_KEY__";
                 document.getElementById('timestamp').textContent = now.toLocaleDateString('en-US', { 
                     weekday: 'long', month: 'short', day: 'numeric',
                     hour: '2-digit', minute: '2-digit', second: '2-digit'
-                }).toUpperCase();
+                });
             }, 1000);
 
             // Fetch and render latest telemetry immediately on load
@@ -1490,7 +1556,7 @@ const OWM_API_KEY = "__OWM_API_KEY__";
                     if (res && res.status === 'ok' && res.devices) {
                         for (const devId in res.devices) {
                             const p = res.devices[devId];
-                            updateDeviceDisplay(devId, p);
+                            updateDeviceDisplay(devId, p, { fresh: false });
                             addOrUpdateMarker(devId, p.lat, p.lon, p);
                         }
                     }
@@ -1498,228 +1564,189 @@ const OWM_API_KEY = "__OWM_API_KEY__";
                 .catch(err => console.warn('Could not fetch latest devices:', err));
         });
 
-        // Format sensor data
+        // ---------- Node cards ----------
+        // Big, glanceable figures for the kiosk. Element ids keep the old
+        // val_<field>_<node> pattern so other code can still find them.
+        const nodeSeen = {};
+        const NODE_STALE_S = 30;
+        const NODE_PILL = { ok: 'Normal', warn: 'Elevated risk', alarm: 'High risk', fault: 'Sensor fault', sos: 'SOS pressed' };
 
-        function formatSensorDisplay(data, deviceId) {
-            if (!data) return 'No data';
-            let html = '';
-            const thresholds = getThresholds();
-            
-            html += `<div class="sensor-row">
-                <span class="sensor-label">Risk Score</span>
-                <span class="sensor-value" id="val_risk_${deviceId}" style="color: #00ff66">-</span>
-            </div>`;
-
-            html += `<div class="sensor-row" id="row_sos_${deviceId}">
-                <span class="sensor-label">Emergency SOS</span>
-                <span class="sensor-value" id="val_sos_${deviceId}" style="color: #00ff66">Clear</span>
-            </div>`;
-            
-            html += `<div class="sensor-row">
-                <span class="sensor-label">Life Form</span>
-                <span class="sensor-value" id="val_life_${deviceId}" style="color: #00ff66">-</span>
-            </div>`;
-            
-            html += `<div class="sensor-row">
-                <span class="sensor-label">Flood Sensor</span>
-                <span class="sensor-value" id="val_flood_${deviceId}" style="color: #00ff66">-</span>
-            </div>`;
-            
-            html += `<div class="sensor-row">
-                <span class="sensor-label">Fire Sensor</span>
-                <span class="sensor-value" id="val_fire_${deviceId}" style="color: #00ff66">-</span>
-            </div>`;
-            
-            html += `<div class="sensor-row" id="row_humidity_${deviceId}" style="display:none;">
-                <span class="sensor-label">Humidity</span>
-                <span class="sensor-value" id="val_humidity_${deviceId}">-</span>
-            </div>`;
-            
-            html += `<div class="sensor-row">
-                <span class="sensor-label">Gas Level</span>
-                <span class="sensor-value" id="val_gas_${deviceId}" style="color: #00ff66">-</span>
-            </div>`;
-            
-            html += `<div class="sensor-row">
-                <span class="sensor-label">Battery</span>
-                <span class="sensor-value" id="val_bat_${deviceId}" style="color: #00ff66">-</span>
-            </div>
-            <div class="battery-bar"><div class="battery-fill" id="bar_bat_${deviceId}" style="width: 0%; background: #00ff66"></div></div>`;
-            
-            return html;
+        function nodeTile(key, id, label) {
+            return `<div class="nc-tile" id="tile_${key}_${id}" data-state="idle"><span class="nc-label">${label}</span><span class="nc-value" id="val_${key}_${id}">-</span></div>`;
         }
 
+        function formatSensorDisplay(data, deviceId) {
+            const id = deviceId;
+            return `
+                <div class="nc-sos" id="row_sos_${id}" hidden><span id="val_sos_${id}">SOS button pressed on this node</span></div>
+                <div class="nc-risk" id="risk_${id}" data-state="ok">
+                    <span class="nc-label">Risk score</span>
+                    <span class="nc-risk-num"><b id="val_risk_${id}">-</b><small>/ 100</small></span>
+                    <div class="nc-meter"><i id="bar_risk_${id}"></i></div>
+                </div>
+                <div class="nc-grid">
+                    ${nodeTile('flood', id, 'Flood')}${nodeTile('fire', id, 'Fire')}${nodeTile('gas', id, 'Gas')}
+                    ${nodeTile('life', id, 'Presence')}${nodeTile('quake', id, 'Shaking')}${nodeTile('humidity', id, 'Humidity')}
+                </div>
+                <div class="nc-battery" id="tile_bat_${id}" data-state="idle">
+                    <span class="nc-label">Battery</span>
+                    <div class="nc-meter"><i id="bar_bat_${id}"></i></div>
+                    <span class="nc-value" id="val_bat_${id}">-</span>
+                </div>`;
+        }
+
+        function setNodeTile(key, id, text, state, unit) {
+            const v = document.getElementById(`val_${key}_${id}`);
+            if (v) {
+                v.textContent = text;
+                if (unit) { const u = document.createElement('small'); u.textContent = unit; v.appendChild(u); }
+            }
+            const t = document.getElementById(`tile_${key}_${id}`);
+            if (t) t.dataset.state = state;
+        }
+
+        function nodeIsSos(data) {
+            return (data.sensors && (data.sensors.sos == 1 || data.sensors.manual_sos == 1 || data.sensors.manual == 1)) || data.manual_sos == 1 || data.sos == 1;
+        }
+
+        function refreshNodeFreshness(id) {
+            const card = document.getElementById('device_card_' + id);
+            const seenEl = document.getElementById('seen_' + id);
+            const pill = document.getElementById('pill_' + id);
+            if (!card || !seenEl || !pill) return;
+            const t = nodeSeen[id];
+            let stale = false;
+            if (isPlaybackMode) {
+                seenEl.textContent = 'Showing a recorded reading';
+            } else if (!t) {
+                seenEl.textContent = 'Last reading from before this page opened';
+                stale = true;
+            } else {
+                const s = Math.max(0, Math.round((Date.now() - t) / 1000));
+                stale = s > NODE_STALE_S;
+                const ago = s < 90 ? `${s} s` : (s < 5400 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`);
+                seenEl.textContent = stale ? `No reading for ${ago}` : (s < 3 ? 'Updated just now' : `Updated ${ago} ago`);
+            }
+            card.classList.toggle('is-stale', stale);
+            const state = card.dataset.state || 'ok';
+            const showStale = stale && (state === 'ok' || state === 'fault');
+            pill.textContent = showStale ? 'No signal' : (NODE_PILL[state] || 'Normal');
+            pill.dataset.state = showStale ? 'stale' : state;
+        }
+        setInterval(() => { for (const id in nodeSeen) refreshNodeFreshness(id); }, 1000);
 
         function updateGlobalBadge() {
             const hasHighRisk = Object.values(deviceData).some(d => d && d.risk_score > 50);
             const badge = document.getElementById('statusBadge');
             if (hasHighRisk) {
-                badge.textContent = '⚠ CRITICAL ALERTS';
-                badge.style.background = '#f44';
-                badge.style.color = '#fff';
+                badge.textContent = 'Critical alerts';
+                badge.dataset.state = 'alert';
             } else {
-                badge.textContent = 'ALL SYSTEMS SYNCED';
-                badge.style.background = '#00ff66';
-                badge.style.color = '#000';
+                badge.textContent = 'All systems synced';
+                badge.dataset.state = 'live';
             }
         }
 
-        // Update device displays
-        function updateDeviceDisplay(deviceId, data) {
+        // opts.fresh === false: reading loaded from history, not just received.
+        // opts.rerender: settings changed, keep the last-seen time.
+        function updateDeviceDisplay(deviceId, data, opts) {
+            opts = opts || {};
+            if (!data) return;
             deviceData[deviceId] = data;
-            
-            let containerId = 'device_card_' + deviceId;
-            let el = document.getElementById(containerId + '_content');
-            
-            if (!el) {
-                const card = document.createElement('div');
-                card.className = 'card';
+            if (!opts.rerender) nodeSeen[deviceId] = opts.fresh === false ? 0 : Date.now();
+
+            const containerId = 'device_card_' + deviceId;
+            let card = document.getElementById(containerId);
+            if (!card) {
+                card = document.createElement('div');
+                card.className = 'card node-card';
                 card.id = containerId;
-                card.style.cursor = 'pointer';
-                card.title = 'Click to center on map';
+                card.title = 'Tap to show this node on the map';
+                card.innerHTML = `
+                    <div class="nc-head">
+                        <span class="nc-name"></span>
+                        <span class="nc-pill" id="pill_${deviceId}" data-state="ok">Normal</span>
+                    </div>
+                    <div class="nc-meta"><span id="seen_${deviceId}">Waiting for a reading</span><span class="nc-hint">Tap to show on map</span></div>
+                    <div id="${containerId}_content"></div>`;
+                card.querySelector('.nc-name').textContent = deviceId;
                 card.addEventListener('click', (e) => {
-                    if (e.target.tagName === 'BUTTON' || e.target.tagName === 'INPUT') return;
+                    if (e.target.closest('button, input, a')) return;
                     const cur = deviceData[deviceId];
                     if (cur && cur.lat && cur.lon) {
                         map.setView([cur.lat, cur.lon], 17);
                         if (markers[deviceId]) markers[deviceId].openPopup();
                     }
                 });
-                card.innerHTML = '<h3 style="display:flex; justify-content:space-between; align-items:center;"><span>' + deviceId + '</span><span style="font-size:10px; color:#888;">📍 Click to view</span></h3><div id="' + containerId + '_content"></div>';
-                
                 const targetPanel = document.getElementById('rightpanel') || document.getElementById('leftpanel');
-                if (targetPanel) {
-                    targetPanel.appendChild(card);
-                }
-                el = document.getElementById(containerId + '_content');
-                el.innerHTML = formatSensorDisplay(data, deviceId);
-                
-                // Add camera toggler (Feature 20)
+                if (targetPanel) targetPanel.appendChild(card);
+                const content = document.getElementById(containerId + '_content');
+                content.innerHTML = formatSensorDisplay(data, deviceId);
+
+                // Camera feed (Feature 20)
                 const camContainer = document.createElement('div');
-                camContainer.style.marginTop = '6px';
                 camContainer.innerHTML = `
                     <div class="cam-section" id="cam-${deviceId}" style="display:none; margin-top:8px;">
-                        <img id="cam-img-${deviceId}" style="width:100%; border-radius:4px; border:1px solid #1c3a2b;" src="" onerror="this.style.display='none'">
+                        <img id="cam-img-${deviceId}" style="width:100%; border-radius:6px; border:1px solid #1c3a2b;" src="" onerror="this.style.display='none'">
                     </div>
-                    <button class="cam-toggle" onclick="toggleCam('${deviceId}')" style="margin-top:6px; background:#14232d; border:1px solid #1c3a2b; color:#1ea7ff; font-size:12px; padding:3px 8px; border-radius:3px; cursor:pointer; width:100%;">📷 Camera Feed</button>
-                `;
-                el.appendChild(camContainer);
-            }
-            
-            const thresholds = typeof getThresholds === 'function' ? getThresholds() : { flood: true, fire: true, gas: 200 };
-            
-            // Update Emergency SOS UI
-            const isSos = (data.sensors && (data.sensors.sos == 1 || data.sensors.manual_sos == 1 || data.sensors.manual == 1)) || data.manual_sos == 1 || data.sos == 1;
-            const elSos = document.getElementById(`val_sos_${deviceId}`);
-            if (elSos) {
-                elSos.style.color = isSos ? '#ff2222' : '#00ff66';
-                elSos.innerHTML = `${isSos ? '🚨 MANUAL SOS ACTIVE' : 'Clear'} <span class="sensor-status ${isSos ? 'status-alert' : 'status-ok'}"></span>`;
-            }
-            const cardEl = document.getElementById(containerId);
-            if (cardEl) {
-                if (isSos) {
-                    cardEl.style.border = '2px solid #ff2222';
-                    cardEl.style.boxShadow = '0 0 15px rgba(255, 34, 34, 0.6)';
-                } else if (data.risk_score > 50) {
-                    cardEl.style.border = '1px solid #ff4444';
-                    cardEl.style.boxShadow = 'none';
-                } else if (data.is_faulty) {
-                    cardEl.style.border = '1px solid #ffaa00';
-                    cardEl.style.boxShadow = 'none';
-                } else {
-                    cardEl.style.border = '1px solid #1c3a2b';
-                    cardEl.style.boxShadow = 'none';
-                }
+                    <button type="button" class="cam-toggle nc-cam" onclick="toggleCam('${deviceId}')">Camera feed</button>`;
+                content.appendChild(camContainer);
             }
 
-            // Update values directly instead of replacing HTML
+            const thresholds = typeof getThresholds === 'function' ? getThresholds() : { flood: true, fire: true, gas: 200 };
+            const isSos = nodeIsSos(data);
+            const risk = Number(data.risk_score) || 0;
+
+            let state = 'ok';
+            if (isSos) state = 'sos';
+            else if (risk > 80) state = 'alarm';
+            else if (risk > 50) state = 'warn';
+            else if (data.is_faulty) state = 'fault';
+            card.dataset.state = state;
+
+            const sosRow = document.getElementById(`row_sos_${deviceId}`);
+            if (sosRow) sosRow.hidden = !isSos;
+
             if (data.risk_score !== undefined) {
-                let riskClass = 'status-ok';
-                let color = '#00ff66';
-                if (data.risk_score > 50) { riskClass = 'status-warning'; color = '#fa0'; }
-                if (data.risk_score > 80) { riskClass = 'status-alert'; color = '#f44'; }
-                
                 const elRisk = document.getElementById(`val_risk_${deviceId}`);
-                if (elRisk) {
-                    elRisk.style.color = color;
-                    elRisk.innerHTML = `${data.risk_score}/100 <span class="sensor-status ${riskClass}"></span>`;
-                }
+                if (elRisk) elRisk.textContent = risk;
+                const bar = document.getElementById(`bar_risk_${deviceId}`);
+                if (bar) bar.style.width = Math.min(100, Math.max(0, risk)) + '%';
+                const box = document.getElementById(`risk_${deviceId}`);
+                if (box) box.dataset.state = risk > 80 ? 'alarm' : (risk > 50 ? 'warn' : 'ok');
             }
-            
+
             if (data.sensors) {
                 const s = data.sensors;
-                const intruder = s.life_form || s.intruder;
-                if (intruder !== undefined) {
-                    const elLife = document.getElementById(`val_life_${deviceId}`);
-                    if (elLife) {
-                        elLife.style.color = intruder ? '#f44' : '#00ff66';
-                        elLife.innerHTML = `${intruder ? 'DETECTED' : 'Clear'} <span class="sensor-status ${intruder ? 'status-alert' : 'status-ok'}"></span>`;
-                    }
-                }
-                
-                if (s.flood !== undefined) {
-                    const isFloodActive = thresholds.flood && s.flood;
-                    const elFlood = document.getElementById(`val_flood_${deviceId}`);
-                    if (elFlood) {
-                        elFlood.style.color = isFloodActive ? '#f44' : '#00ff66';
-                        elFlood.innerHTML = `${s.flood ? 'Water Detected' : 'Dry'} <span class="sensor-status ${isFloodActive ? 'status-alert' : 'status-ok'}"></span>`;
-                    }
-                }
-                
-                if (s.fire !== undefined) {
-                    const isFireActive = thresholds.fire && s.fire;
-                    const elFire = document.getElementById(`val_fire_${deviceId}`);
-                    if (elFire) {
-                        elFire.style.color = isFireActive ? '#f44' : '#00ff66';
-                        elFire.innerHTML = `${s.fire ? 'FIRE' : 'Clear'} <span class="sensor-status ${isFireActive ? 'status-alert' : 'status-ok'}"></span>`;
-                    }
-                }
-                
-                if (s.humidity !== undefined) {
-                    const rowHum = document.getElementById(`row_humidity_${deviceId}`);
-                    const valHum = document.getElementById(`val_humidity_${deviceId}`);
-                    if (rowHum) rowHum.style.display = 'flex';
-                    if (valHum) valHum.innerHTML = `${s.humidity}%`;
-                }
-                
-                if (s.gas !== undefined) {
-                    const isGasHigh = s.gas > thresholds.gas;
-                    const elGas = document.getElementById(`val_gas_${deviceId}`);
-                    if (elGas) {
-                        elGas.style.color = isGasHigh ? '#f44' : '#00ff66';
-                        elGas.innerHTML = `${s.gas} ppm`;
-                    }
-                }
+                if (s.flood !== undefined) setNodeTile('flood', deviceId, s.flood ? 'Water' : 'Dry', s.flood ? (thresholds.flood ? 'alarm' : 'warn') : 'ok');
+                if (s.fire !== undefined) setNodeTile('fire', deviceId, s.fire ? 'Fire' : 'Clear', s.fire ? (thresholds.fire ? 'alarm' : 'warn') : 'ok');
+                if (s.gas !== undefined) setNodeTile('gas', deviceId, String(s.gas), s.gas > thresholds.gas ? 'alarm' : 'ok', 'ppm');
+                const presence = s.life_form !== undefined ? s.life_form : s.intruder;
+                if (presence !== undefined) setNodeTile('life', deviceId, presence ? 'Detected' : 'None', presence ? 'warn' : 'ok');
+                if (s.earthquake !== undefined) setNodeTile('quake', deviceId, s.earthquake ? 'Shaking' : 'None', s.earthquake ? 'alarm' : 'ok');
+                if (s.humidity !== undefined) setNodeTile('humidity', deviceId, String(s.humidity), 'ok', '%');
             }
-            
+
             if (data.battery !== undefined) {
-                let batColor = '#00ff66';
-                if (data.battery < 20) batColor = '#f44';
-                else if (data.battery < 50) batColor = '#fa0';
-                
-                const elBat = document.getElementById(`val_bat_${deviceId}`);
+                const pct = Math.round(Number(data.battery) || 0);
+                setNodeTile('bat', deviceId, `${pct}%`, pct < 20 ? 'alarm' : (pct < 50 ? 'warn' : 'ok'));
                 const barBat = document.getElementById(`bar_bat_${deviceId}`);
-                if (elBat) {
-                    elBat.style.color = batColor;
-                    elBat.innerHTML = `${data.battery}%`;
-                }
-                if (barBat) {
-                    barBat.style.width = `${data.battery}%`;
-                    barBat.style.background = batColor;
-                }
+                if (barBat) barBat.style.width = Math.min(100, Math.max(0, pct)) + '%';
             }
-            
+
+            refreshNodeFreshness(deviceId);
+
             if (data.lat !== undefined && data.lon !== undefined && data.risk_score !== undefined) {
                 updateHeatmap(deviceId, data.lat, data.lon, data.risk_score);
                 updateGeofencing(deviceId, data.lat, data.lon, data.risk_score);
             }
-            
+
             updateGlobalBadge();
         }
 
         // Add or update marker on map and draw evacuation routing
         function addOrUpdateMarker(deviceId, lat, lon, data) {
-            if(!lat || !lon) return;
+            if(!lat || !lon || typeof map === "undefined" || !map) return;
             const isSosActive = (data.sensors && (data.sensors.sos == 1 || data.sensors.manual_sos == 1 || data.sensors.manual == 1)) || data.manual_sos == 1 || data.sos == 1;
             let color = isSosActive ? '#ff0033' : ((data.risk_score > 50) ? '#f44' : '#00ff66');
             if (data.is_faulty && !isSosActive) color = '#fa0';
@@ -1987,7 +2014,7 @@ const OWM_API_KEY = "__OWM_API_KEY__";
             
             // Re-render node cards to apply new settings immediately
             for (let devId in deviceData) {
-                updateDeviceDisplay(devId, deviceData[devId]);
+                updateDeviceDisplay(devId, deviceData[devId], { rerender: true });
             }
         }
 
@@ -2144,6 +2171,7 @@ const OWM_API_KEY = "__OWM_API_KEY__";
                 if (deviceData[id]) {
                     deviceData[id].risk_score = 0;
                     deviceData[id].is_faulty = false;
+                    updateDeviceDisplay(id, deviceData[id], { rerender: true });
                 }
             }
             updateGlobalBadge();
@@ -2164,14 +2192,12 @@ const OWM_API_KEY = "__OWM_API_KEY__";
             const statusBadge = document.getElementById('statusBadge');
             
             if (isPlaybackMode) {
-                btn.textContent = '🟢 Real-Time Mode';
-                btn.style.background = '#00ff66';
-                btn.style.color = '#000';
+                btn.textContent = 'Back to live';
+                btn.classList.add('is-active');
                 controls.style.display = 'flex';
                 realTimeTs.style.display = 'none';
-                statusBadge.textContent = 'PAUSED / PLAYBACK';
-                statusBadge.style.background = '#fa0';
-                statusBadge.style.color = '#000';
+                statusBadge.textContent = 'Playback paused';
+                statusBadge.dataset.state = 'playback';
                 
                 fetch('/api/history?limit=1500')
                     .then(res => res.json())
@@ -2187,14 +2213,12 @@ const OWM_API_KEY = "__OWM_API_KEY__";
                         }
                     });
             } else {
-                btn.textContent = '⏮ Playback Mode';
-                btn.style.background = '#3a2512';
-                btn.style.color = '#fa0';
+                btn.textContent = 'Playback';
+                btn.classList.remove('is-active');
                 controls.style.display = 'none';
                 realTimeTs.style.display = 'block';
-                statusBadge.textContent = 'ALL SYSTEMS SYNCED';
-                statusBadge.style.background = '#00ff66';
-                statusBadge.style.color = '#000';
+                statusBadge.textContent = 'All systems synced';
+                statusBadge.dataset.state = 'live';
                 Object.keys(routeLines).forEach(key => {
                     map.removeLayer(routeLines[key]);
                 });
@@ -2284,22 +2308,60 @@ const OWM_API_KEY = "__OWM_API_KEY__";
         setTimeout(() => { if(typeof map !== 'undefined' && map) map.invalidateSize(); }, 500);
         window.addEventListener("resize", () => { if(typeof map !== 'undefined' && map) map.invalidateSize(); });
         // Feature 1: PAGASA Ticker
+        // Bulletin file names -> plain sentences. Unknown documents are left out
+        // rather than shown as raw file names.
+        const PAGASA_DOCS = {
+            'advisory': 'Weather advisory', 'tcadvisory': 'Tropical cyclone advisory',
+            'tca': 'Tropical cyclone advisory', 'gale': 'Gale warning',
+            'high seas': 'High seas forecast', 'pf': 'Public weather forecast',
+            'tourist': 'Forecast for tourist destinations', 'asian': 'Forecast for Asian cities',
+            'outlook': 'Weather outlook'
+        };
+        const PAGASA_KINDS = { tcb: 'Tropical cyclone bulletin', iws: 'Weather statement', tca: 'Tropical cyclone advisory' };
+        function pagasaName(raw) {
+            const pre = /^pre-/i.test(raw);
+            const n = raw.replace(/^pre-/i, '').toLowerCase();
+            const nice = n.charAt(0).toUpperCase() + n.slice(1);
+            return pre ? nice + ' (before naming)' : nice;
+        }
+        function pagasaSentence(title) {
+            const t = String(title || '').replace(/^[^A-Za-z0-9]+/, '').trim();
+            let m = t.match(/^(TCB|IWS|TCA)#(\d+)\s+([A-Za-z-]+)/i);               // TCB#2 samuel
+            if (m) return `${PAGASA_KINDS[m[1].toLowerCase()]} ${m[2]} for ${pagasaName(m[3])}`;
+            m = t.match(/^([A-Za-z-]+)\s+(TCB|IWS|TCA)#(\d+)/i);                    // BASYANG IWS#3 8AM ...
+            if (m) return `${PAGASA_KINDS[m[2].toLowerCase()]} ${m[3]} for ${pagasaName(m[1])}`;
+            m = t.match(/^(bulletin|iws|tca)\s+([A-Za-z-]+)$/i);                     // bulletin samuel
+            if (m && m[2].toLowerCase() !== 'pre') {
+                const kind = m[1].toLowerCase() === 'bulletin' ? 'Tropical cyclone bulletin' : PAGASA_KINDS[m[1].toLowerCase()];
+                return `Latest ${kind.charAt(0).toLowerCase() + kind.slice(1)} for ${pagasaName(m[2])}`;
+            }
+            return PAGASA_DOCS[t.toLowerCase()] || null;
+        }
+        function pagasaWhen(d) {
+            const m = String(d || '').match(/^(\d{1,2})-(\w{3})-\d{4}\s+(\d{1,2}):(\d{2})/);
+            if (!m) return '';
+            let h = +m[3]; const ap = h >= 12 ? 'PM' : 'AM'; h = h % 12 || 12;
+            return `${+m[1]} ${m[2]}, ${h}:${m[4]} ${ap}`;
+        }
         function fetchPagasaTicker() {
+            const content = document.getElementById('pagasaTickerContent');
+            const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
             fetch('/api/pagasa')
                 .then(res => res.json())
                 .then(data => {
-                    const content = document.getElementById('pagasaTickerContent');
-                    if (data.data && data.data.length > 0) {
-                        content.textContent = data.data.map(b => b.title + ' (' + b.pubDate + ')').join(' ● ');
-                    } else {
-                        content.textContent = 'PAGASA feed unavailable';
-                    }
+                    const seen = new Set();
+                    const items = [];
+                    (data.data || []).forEach(b => {
+                        const text = pagasaSentence(b.title);
+                        if (!text || seen.has(text)) return;
+                        seen.add(text);
+                        items.push(`<span class="tk-item">${esc(text)}<span class="tk-when">${esc(pagasaWhen(b.pubDate))}</span></span>`);
+                    });
+                    content.innerHTML = items.length ? items.join('') : '<span class="tk-item">No PAGASA bulletins right now</span>';
                 })
-                .catch(() => {
-                    document.getElementById('pagasaTickerContent').textContent = 'PAGASA feed unavailable';
-                });
+                .catch(() => { content.textContent = 'PAGASA bulletins are unavailable offline'; });
         }
-        
+
         // Feature 6: Analytics Heatmap
         function generateAnalyticsHeatmap() {
             const hours = document.getElementById('analytics_hours').value;
@@ -2389,15 +2451,13 @@ function toggleSeismicMode() {
         seismicPreView = { center: map.getCenter(), zoom: map.getZoom() };
         
         if (btn) {
-            btn.textContent = '🟢 Real-Time Mode';
-            btn.style.background = '#00ff66';
-            btn.style.color = '#000';
+            btn.textContent = 'Back to live';
+            btn.classList.add('is-active');
         }
         if (bar) bar.style.display = 'flex';
         if (statusBadge) {
-            statusBadge.textContent = 'SEISMIC REPLAY (6 MONTHS)';
-            statusBadge.style.background = '#1ea7ff';
-            statusBadge.style.color = '#fff';
+            statusBadge.textContent = 'Seismic replay (6 months)';
+            statusBadge.dataset.state = 'replay';
         }
 
         // Fit map smoothly to Philippine bounds so all earthquakes are visible
@@ -2423,15 +2483,13 @@ function toggleSeismicMode() {
             .catch(err => console.error("Error loading seismic events:", err));
     } else {
         if (btn) {
-            btn.textContent = '🌋 Seismic Activity';
-            btn.style.background = 'rgba(30,167,255,0.2)';
-            btn.style.color = '#62c4ff';
+            btn.textContent = 'Seismic activity';
+            btn.classList.remove('is-active');
         }
         if (bar) bar.style.display = 'none';
         if (statusBadge) {
-            statusBadge.textContent = 'ALL SYSTEMS SYNCED';
-            statusBadge.style.background = '#00ff66';
-            statusBadge.style.color = '#000';
+            statusBadge.textContent = 'All systems synced';
+            statusBadge.dataset.state = 'live';
         }
         
         if (isSeismicPlaying) {

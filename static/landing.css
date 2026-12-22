@@ -55,3 +55,6 @@ tbody th { color: var(--green); }
 #present { display: inline-block; }
 @media (max-width: 800px) { .demo { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .meter div { transition: none; } }
+.button.primary-cta { font-size: 1.1rem; padding: .7rem 1.4rem; box-shadow: 0 0 0 4px rgba(0,255,102,.18); }
+.button.primary-cta span { display: inline-block; transition: transform .15s; }
+.button.primary-cta:hover span, .button.primary-cta:focus-visible span { transform: translateX(4px); }

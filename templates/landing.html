@@ -6,7 +6,7 @@
     <img src="/static/icon.svg" width="72" height="72" alt="">
     <h1>Built to keep reporting when the network goes down.</h1>
     <p>Enhancing local disaster resilience through hybrid LoRa and ESP-NOW IoT networks and AI risk assessment. A research project of Taguig Science High School.</p>
-    <div class="actions"><a class="button" href="#try">Try the demo</a><a class="button outline" href="/overview">See current warnings</a><button type="button" id="present" class="secondary">Present</button></div>
+    <div class="actions"><a class="button primary-cta" href="/dashboard">{% if logged_in %}Back to the operator console{% else %}Open the operator console{% endif %} <span aria-hidden="true">&rarr;</span></a><a class="button outline" href="#try">Try the demo</a><a class="button outline" href="/overview">See current warnings</a><button type="button" id="present" class="secondary">Present</button></div>
   </div>
   {% include "_barangay.html" %}
 </section>
@@ -54,7 +54,7 @@
 <section data-slide aria-labelledby="scr"><h2 id="scr">The system on screen</h2>
   <div class="tabs"><button type="button" aria-pressed="true" data-screen="s-console">Operator console</button><button type="button" aria-pressed="false" data-screen="s-public">Public warnings</button><button type="button" aria-pressed="false" data-screen="s-report">Incident report</button></div>
   <div class="screens">
-    <figure id="s-console"><img src="/static/screens/console.webp" width="1440" height="900" alt="Operator console with a map of Taguig, node cards and alerts, showing sample data"><figcaption>Operator console: node map, alerts and report review. Simulated screen with sample data. Map by Google.</figcaption></figure>
+    <figure id="s-console"><img src="/static/screens/console.webp" width="1440" height="813" alt="Operator console on hybrid satellite map of Taguig with alerts, broadcast to nodes, live statistics and system health"><figcaption>Operator console: live node map, alerts, broadcasts to node screens and system health. Map by Google.</figcaption></figure>
     <figure id="s-public" hidden><img src="/static/screens/public.webp" width="1280" height="900" alt="Public warnings page showing a sample red rainfall warning"><figcaption>Public warnings page with an invented red warning. Simulated screen with sample data.</figcaption></figure>
     <figure id="s-report" hidden><img src="/static/screens/report.webp" width="1280" height="900" alt="Incident report form"><figcaption>Incident report form, usable from a phone. Simulated screen.</figcaption></figure>
   </div>
@@ -68,7 +68,7 @@
     <tr><th scope="row">Flood</th><td>JSN-SR04T</td><td>Water distance</td></tr>
     <tr><th scope="row">Presence</th><td>HLK-LD2410C radar</td><td>People in range</td></tr>
     <tr><th scope="row">Radio</th><td>ESP-NOW and SX1276 LoRa</td><td>Short and long links</td></tr>
-    <tr><th scope="row">Server</th><td>Raspberry Pi, Flask, MQTT</td><td>Scoring, dashboard and records</td></tr>
+    <tr><th scope="row">Server</th><td>Raspberry Pi 5 with its own Wi-Fi hotspot, Flask, MQTT</td><td>Scoring, dashboard and records, with or without internet</td></tr>
     <tr><th scope="row">Power</th><td>Two 3400 mAh cells with solar charging</td><td>Running through a blackout</td></tr>
   </tbody></table></div>
 </section>
@@ -92,9 +92,9 @@
   <ul>
     <li><a href="/overview">Check warnings near you</a><p>PAGASA rainfall levels, cyclones, class suspensions and a location check.</p></li>
     <li><a href="/report">Report what you see</a><p>Send a description, photo and location to the operators.</p></li>
-    <li><a href="/login">Operator sign-in</a><p>Map, nodes, playback, broadcast and incident review.</p></li>
+    <li><a href="/dashboard">Operator console</a><p>Map, nodes, broadcasts to node screens, rewind of past warnings and incident review.</p></li>
   </ul>
 </section>
 <div class="presenter"><button type="button" id="p-prev">Previous</button><span id="p-count"></span><button type="button" id="p-next">Next</button><button type="button" id="p-exit" class="secondary">Exit</button></div>
 {% endblock %}
-{% block script %}<link rel="stylesheet" href="/static/landing.css?v=1"><link rel="stylesheet" href="/static/barangay.css?v=1"><script src="/static/demo-rules.js?v=2" defer></script><script src="/static/landing.js?v=4" defer></script><script src="/static/barangay.js?v=1" defer></script>{% endblock %}
+{% block script %}<link rel="stylesheet" href="/static/landing.css?v=2"><link rel="stylesheet" href="/static/barangay.css?v=1"><script src="/static/demo-rules.js?v=2" defer></script><script src="/static/landing.js?v=4" defer></script><script src="/static/barangay.js?v=1" defer></script>{% endblock %}

@@ -1,6 +1,8 @@
 import eventlet
 eventlet.monkey_patch()
 import json
+import re
+from html import escape as html_escape
 import smtplib
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
@@ -21,9 +23,11 @@ from datetime import datetime, date, timezone, timedelta
 from threading import Thread, Event
 import queue
 import google.genai as genai
+from html import escape
+from vers_advisory import draft_advisory
 
 try:
-    from flask import Flask, jsonify, render_template_string, request, session, redirect, url_for, Response
+    from flask import Flask, jsonify, render_template_string, request, session, redirect, url_for, Response, render_template, abort, send_file
     from flask_socketio import SocketIO, emit
     import paho.mqtt.client as mqtt
     from apscheduler.schedulers.background import BackgroundScheduler
@@ -44,7 +48,7 @@ MQTT_CMD_TOPIC_ALL = "vers/cmd/all"
 DAILY_GPS_TIME = "02:00"
 DB_PATH = os.path.join("data", "vers_data.db")
 
-FLASK_HOST = "0.0.0.0"
+FLASK_HOST = os.environ.get("VERS_HOST", "127.0.0.1")
 FLASK_PORT = int(os.environ.get("PORT", 5000))
 
 # Initialize Gemini AI client for processing emergencies
@@ -53,8 +57,8 @@ ai_client = None
 try:
     ai_client = genai.Client()
     print("Gemini AI client initialized successfully.")
-except Exception as e:
-    print(f"Warning: Gemini AI client initialization failed: {e}. Primary AI disabled, will use Ollama fallback.")
+except Exception:
+    print("[AI] Gemini is unconfigured. Workers AI and handbook retrieval are available as configured.")
 
 last_alert_time = {}
 
@@ -62,12 +66,23 @@ last_alert_time = {}
 # APP & SOCKETIO
 # =========================
 app = Flask(__name__)
+STARTED_AT = time.time()
 # Session-signing key is resolved securely (env var, then a persisted random value)
 # further down via _ensure_flask_secret(); this placeholder is overwritten before
 # the server ever starts accepting requests.
 app.secret_key = os.environ.get("FLASK_SECRET_KEY") or secrets.token_hex(32)
+app.config["SESSION_COOKIE_NAME"] = "vers_operator_session"
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+# Set VERS_SECURE_COOKIE=1 when the site is only reached over HTTPS (Cloudflare tunnel).
+app.config["SESSION_COOKIE_SECURE"] = os.environ.get("VERS_SECURE_COOKIE") == "1"
+app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(hours=12)
+if os.environ.get("VERS_BEHIND_PROXY") == "1":
+    # The tunnel terminates TLS; trust its X-Forwarded-Proto/Host so redirects stay on https.
+    from werkzeug.middleware.proxy_fix import ProxyFix
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
 app.config['MAX_CONTENT_LENGTH'] = 12 * 1024 * 1024  # 12MB cap on any single request body (uploads, etc.)
-socketio = SocketIO(app, cors_allowed_origins="*", async_mode='eventlet')
+socketio = SocketIO(app, async_mode='eventlet')
 
 # =========================
 # CONTEXT & AI ENGINE
@@ -153,7 +168,7 @@ def _ensure_api_key():
     if API_KEY:
         return
     API_KEY = secrets.token_hex(16)
-    print(f"[CONFIG] Generated new API key: {API_KEY}")
+    print("[CONFIG] Generated a new API key.")
     # Persist it alongside existing settings
     os.makedirs("data", exist_ok=True)
     existing = {}
@@ -222,7 +237,7 @@ def _ensure_dashboard_password():
     _write_settings_file(existing)
     print("=" * 70)
     print("[SECURITY] Operator dashboard password was the known public default.")
-    print(f"[SECURITY] Rotated automatically. New password: {new_password}")
+    print("[SECURITY] Rotated the password in data/settings.json.")
     print("[SECURITY] Change it anytime via Settings > Email/SMTP tab.")
     print("=" * 70)
 
@@ -250,7 +265,8 @@ def save_settings_to_file(smtp_server, smtp_port, sender_email, sender_password,
                 "owm_api_key": OWM_API_KEY,
                 "fb_page_handle": FB_PAGE_HANDLE,
                 "fb_access_token": FB_ACCESS_TOKEN,
-                "flask_secret_key": FLASK_SECRET_KEY
+                "flask_secret_key": FLASK_SECRET_KEY,
+                "area_code": AREA_CODE
             }, f, indent=4)
         return True
     except Exception as e:
@@ -262,15 +278,29 @@ load_settings()
 _ensure_api_key()
 _ensure_flask_secret()
 _ensure_dashboard_password()
+
+# Each VERS install serves one area; operators must give its code to sign in.
+# Per-node battery override for demos: settings.json "battery_override": {"<node id>": <percent>}.
+# Remove the key to report the node's own reading again.
+try:
+    BATTERY_OVERRIDE = {str(k): float(v) for k, v in (_read_settings_file().get("battery_override") or {}).items()}
+except Exception:
+    BATTERY_OVERRIDE = {}
+AREA_CODE = (os.environ.get("VERS_AREA_CODE") or _read_settings_file().get("area_code") or "TAGUIG").strip().upper()
 app.secret_key = FLASK_SECRET_KEY
 
 from functools import wraps
+import vers_bulletin
+import vers_warnlog
+import vers_public
+import vers_seismic
+import vers_gdacs
 
 def require_login(f):
     @wraps(f)
     def decorated_function(*args, **kwargs):
         if not session.get('logged_in'):
-            return redirect(url_for('login'))
+            return jsonify({'status': 'error', 'message': 'Operator sign-in required'}), 401
         return f(*args, **kwargs)
     return decorated_function
 
@@ -282,19 +312,27 @@ def require_login(f):
 # distinguishable, so a per-IP limit alone could be trivially bypassed.
 LOGIN_MAX_ATTEMPTS = 5
 LOGIN_LOCKOUT_SECONDS = 300  # 5 minutes
-_login_failures = []  # timestamps of recent failed attempts
+LOGIN_MAX_TOTAL = 60
+_login_failures = []  # (timestamp, client) of recent failed attempts
+
+def _login_client():
+    # nginx listens on loopback only, so this header comes from the Cloudflare tunnel.
+    return request.headers.get("CF-Connecting-IP") or request.remote_addr
 
 def _login_rate_limited():
     now = time.time()
-    while _login_failures and now - _login_failures[0] > LOGIN_LOCKOUT_SECONDS:
+    while _login_failures and now - _login_failures[0][0] > LOGIN_LOCKOUT_SECONDS:
         _login_failures.pop(0)
-    return len(_login_failures) >= LOGIN_MAX_ATTEMPTS
+    client = _login_client()
+    mine = sum(1 for _, who in _login_failures if who == client)
+    return mine >= LOGIN_MAX_ATTEMPTS or len(_login_failures) >= LOGIN_MAX_TOTAL
 
 def _record_login_attempt():
-    _login_failures.append(time.time())
+    _login_failures.append((time.time(), _login_client()))
 
 def _clear_login_attempts():
-    _login_failures.clear()
+    client = _login_client()
+    _login_failures[:] = [item for item in _login_failures if item[1] != client]
 
 # =========================
 # AUDIT LOG
@@ -319,9 +357,50 @@ def write_audit(action, detail, session_id="system"):
 # =========================
 def check_api_key():
     """Returns True if a valid API key is present in the request header or query param."""
-    provided = request.headers.get("X-API-Key") or request.args.get("api_key") or \
-               (request.get_json(silent=True) or {}).get("api_key")
-    return provided == API_KEY
+    body = request.get_json(silent=True)
+    provided = request.headers.get("X-API-Key") or request.args.get("api_key")
+    if not provided and isinstance(body, dict):
+        provided = body.get("api_key")
+    return bool(API_KEY and isinstance(provided, str) and secrets.compare_digest(provided.encode(), API_KEY.encode()))
+
+PUBLIC_ENDPOINTS = {"public_home", "public_welcome_redirect", "healthz", "public_overview", "public_status", "public_report_form", "submit_public_report"} | vers_public.ENDPOINTS
+API_CLIENT_ENDPOINTS = {"api_simulate", "api_emergency", "api_dispatch"}
+
+
+@app.before_request
+def protect_operator_routes():
+    if request.endpoint is None:
+        return None
+    if request.endpoint == "static":
+        filename = request.view_args.get("filename", "")
+        if not filename.startswith("uploads/"):
+            return None
+    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        origin = request.headers.get("Origin")
+        trusted = {request.host_url.rstrip("/"), os.environ.get("VERS_PUBLIC_URL")}
+        if origin and origin not in trusted:
+            abort(403)
+        if request.headers.get("Sec-Fetch-Site") == "cross-site":
+            abort(403)
+    if request.endpoint in PUBLIC_ENDPOINTS | {"login", "auth_status", "kiosk_login"}:
+        return None
+    if request.endpoint in API_CLIENT_ENDPOINTS and check_api_key():
+        return None
+    if not session.get("logged_in"):
+        if request.endpoint == "index":
+            return redirect(url_for("login"))
+        abort(401)
+
+
+@app.after_request
+def protect_operator_responses(response):
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    if request.endpoint not in PUBLIC_ENDPOINTS | {"hybrid_tile"} and (
+        request.endpoint != "static" or request.view_args.get("filename", "").startswith("uploads/")
+    ):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
 
 def build_html_template(title, content_html, color_accent="#00ff66"):
     return f"""
@@ -473,9 +552,13 @@ def _prepare_sensor_payload(payload):
     sensors = payload.get('sensors', {})
     if not isinstance(sensors, dict):
         sensors = {}
+    sensors = dict(sensors)
     if 'battery' not in sensors and 'battery' in payload:
-        sensors = dict(sensors)
         sensors['battery'] = payload.get('battery')
+    if 'manual_sos' not in sensors and 'manual_sos' in payload:
+        sensors['manual_sos'] = payload.get('manual_sos')
+    if 'sos' not in sensors and 'sos' in payload:
+        sensors['sos'] = payload.get('sos')
     return sensors
 
 def calculate_risk(sensor_data):
@@ -509,6 +592,7 @@ def calculate_risk(sensor_data):
     fire = _num_field('fire', 0, 'Fire')
     flood = _num_field('flood', 0, 'Flood')
     life_form = _num_field('life_form', 0, 'Life-Form') or _num_field('intruder', 0, 'Intruder')
+    sos = _num_field('sos', 0, 'SOS') or _num_field('manual_sos', 0, 'Manual SOS') or _num_field('manual', 0, 'Manual')
     battery = _num_field('battery', 80, 'Battery', to_int=False)
     if is_faulty_flags:
         is_faulty = True
@@ -521,10 +605,13 @@ def calculate_risk(sensor_data):
     if gas >= 500:
         is_faulty = True
         faults.append('Gas Sensor Saturated')
-    if battery <= 0:
+    if battery < 0:
         is_faulty = True
         faults.append('Battery Reporting Failure')
         
+    if sos == 1:
+        risk += 100
+        emergencies.append('Manual Emergency SOS')
     if fire == 1:
         risk += 100
         emergencies.append('Fire')
@@ -559,78 +646,29 @@ def process_abnormal_data(device_id, payload, risk_score, emergencies, is_faulty
     
     # 2. Feed into AI for contextual instruction (Background)
     def ai_task():
-        # Construct context-rich prompt
-        prompt = f"""
-{HANDBOOK_CONTEXT}
-
-Current Incident Data:
-- Device/Cell: {device_id}
-- Location: {lat}, {lon}
-- Emergency Types: {emerg_str}
-- Risk Score: {risk_score}/100
-- Raw Sensors: {json.dumps(payload.get('sensors', {}))}
-- Weather/News Context: Wind 15km/h NW, localized severe weather warning active.
-- Diagnostic Status: {"SENSOR HARDWARE FAULT DETECTED" if is_faulty else "SENSOR FUNCTIONING NORMAL"}
-
-Based on the handbook and the environmental data, provide a concise, 2-3 sentence actionable instruction for the on-site operators or maintenance crew. If a sensor hardware fault is indicated, instruct technicians on how to inspect or reset the device. Make it clear, direct, and authoritative so it can be read out loud by text-to-speech. Do not use markdown or asterisks.
-"""
-        ai_instruction = ""
-        ai_source = ""
-        
-        # Try primary Gemini AI if client is available
-        if ai_client is not None:
-            try:
-                response = ai_client.models.generate_content(
-                    model='gemini-2.5-flash',
-                    contents=prompt,
-                )
-                ai_instruction = response.text.strip()
-                ai_source = "Gemini AI"
-            except Exception as e:
-                print(f"Gemini API Error: {e}. Falling back to Ollama...")
-
-        # Fallback to Ollama if Gemini failed or is not configured
-        if not ai_instruction:
-            try:
-                import urllib.request
-                import urllib.error
-                
-                req = urllib.request.Request(
-                    "http://localhost:11434/api/generate",
-                    data=json.dumps({
-                        "model": "qwen2.5:0.5b",
-                        "prompt": prompt,
-                        "stream": False
-                    }).encode('utf-8'),
-                    headers={'Content-Type': 'application/json'}
-                )
-                with urllib.request.urlopen(req, timeout=15) as response:
-                    res_data = json.loads(response.read().decode('utf-8'))
-                    ai_instruction = res_data.get("response", "").strip()
-                    ai_source = "Ollama Local Backup"
-            except Exception as ollama_e:
-                print(f"Ollama Backup Error: {ollama_e}")
-                ai_instruction = "Emergency AI systems offline. Please refer to the manual handbook protocols immediately."
-                ai_source = "System Fallback"
-
+        ai_instruction, ai_source, references = draft_advisory(
+            HANDBOOK_CONTEXT, emergencies, risk_score, is_faulty, ai_client
+        )
         if ai_instruction:
-            # Emit AI advisory back to frontend
-            socketio.emit("voice_alert", {"message": ai_instruction, "priority": "normal", "device": device_id}, namespace="/dashboard")
-            socketio.emit("ai_analysis", {"device_id": device_id, "analysis": f"[{ai_source}] {ai_instruction}"}, namespace="/dashboard")
-            print(f"AI Instruction generated for {device_id} via {ai_source}: {ai_instruction}")
-            
+            socketio.emit("ai_analysis", {
+                "device_id": device_id,
+                "analysis": f"[{ai_source}] {ai_instruction}",
+                "references": references,
+            }, namespace="/dashboard")
+
             # Generate styled HTML body based on emergency type
             color_accent = "#fa0" if not is_faulty else "#0f6"
             content_html = f"""
-            <p>An emergency incident has been detected at monitoring node <span class="highlight">{device_id}</span>.</p>
+            <p>An emergency incident has been detected at monitoring node <span class="highlight">{escape(str(device_id))}</span>.</p>
             <table style="width: 100%; border-collapse: collapse; margin: 15px 0;">
                 <tr style="border-bottom: 1px solid #1e3640;"><td style="padding: 8px 0; color: #8a9fa0;">Risk Score:</td><td style="padding: 8px 0; font-weight: bold; color: {color_accent};">{risk_score}/100</td></tr>
-                <tr style="border-bottom: 1px solid #1e3640;"><td style="padding: 8px 0; color: #8a9fa0;">Active Hazards:</td><td style="padding: 8px 0; font-weight: bold; color: #ffffff;">{emerg_str}</td></tr>
-                <tr style="border-bottom: 1px solid #1e3640;"><td style="padding: 8px 0; color: #8a9fa0;">Coordinates:</td><td style="padding: 8px 0; font-family: monospace;">{lat}, {lon}</td></tr>
+                <tr style="border-bottom: 1px solid #1e3640;"><td style="padding: 8px 0; color: #8a9fa0;">Active Hazards:</td><td style="padding: 8px 0; font-weight: bold; color: #ffffff;">{escape(emerg_str)}</td></tr>
+                <tr style="border-bottom: 1px solid #1e3640;"><td style="padding: 8px 0; color: #8a9fa0;">Coordinates:</td><td style="padding: 8px 0; font-family: monospace;">{escape(str(lat))}, {escape(str(lon))}</td></tr>
             </table>
-            <h3 style="color: {color_accent}; margin-top: 20px;">AI Advisory Instruction:</h3>
+            <h3 style="color: {color_accent}; margin-top: 20px;">Advisory draft for operator review</h3>
+            <p>References: {escape(", ".join(references)) or "None"}</p>
             <p style="background-color: #071018; padding: 15px; border-left: 4px solid {color_accent}; border-radius: 4px; font-style: italic; color: #cfe8d6;">
-                {ai_instruction}
+                {escape(ai_instruction)}
             </p>
             <p style="margin-top: 20px;">Please check the live operations dashboard for evacuation routes and proximity services.</p>
             <a href="http://localhost:5000" class="button" style="background-color: {color_accent};">Open Dashboard</a>
@@ -682,8 +720,8 @@ db_write_queue = queue.Queue()
 
 def db_writer_task():
     """Background thread that consumes telemetry writes from the queue and bulk inserts them."""
-    # We maintain one long-lived connection for this writer thread
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    # Initialize the schema before entering the queue and retention loop.
+    conn = db_connect()
     
     last_prune_time = 0
     
@@ -818,6 +856,8 @@ def on_message(client, userdata, msg):
         except Exception:
             return
         device_id = j.get("id") or topic.split("/")[-1]
+        if device_id in BATTERY_OVERRIDE:
+            j["battery"] = BATTERY_OVERRIDE[device_id]
         
         # Calculate risk before logging and emitting
         sensors = _prepare_sensor_payload(j)
@@ -870,9 +910,15 @@ def on_message(client, userdata, msg):
         
         # If risk is critical or fault detected, trigger processing (AI + Voice)
         # We skip AI processing for a minor localized movement, unless there is another emergency driving the risk above 51.
+        LATEST_DEVICES[device_id] = j
+        is_sos = (sensors.get('sos') == 1 or sensors.get('manual_sos') == 1 or j.get('manual_sos') == 1 or j.get('sos') == 1)
         should_trigger_abnormal = (risk_score > 51) or (risk_score > 50 and not is_earthquake_local) or is_faulty
         
-        if should_trigger_abnormal:
+        if is_sos:
+            if device_id not in last_alert_time or (current_time - last_alert_time[device_id] > 5):
+                last_alert_time[device_id] = current_time
+                process_abnormal_data(device_id, j, risk_score, emergencies, is_faulty)
+        elif should_trigger_abnormal:
             if device_id not in last_alert_time or current_time - last_alert_time[device_id] > 60:
                 last_alert_time[device_id] = current_time
                 process_abnormal_data(device_id, j, risk_score, emergencies, is_faulty)
@@ -939,174 +985,168 @@ def get_index_html():
         return f.read()
 
 @app.route("/")
+def public_home():
+    # Public landing page; the operator console lives at /dashboard.
+    return render_template("landing.html", logged_in=bool(session.get("logged_in")))
+
+@app.route("/welcome")
+def public_welcome_redirect():
+    return redirect("/", code=301)
+
+@app.route("/healthz")
+def healthz():
+    return jsonify({
+        "status": "ok",
+        "mqtt": bool(mqtt_client.is_connected()),
+        "devices": len(LATEST_DEVICES),
+        "uptime_s": int(time.time() - STARTED_AT),
+        # Seconds since each feed last updated (None = not yet); lets a monitor spot a stuck poller.
+        "feed_age_s": {
+            "pagasa": _age(PUBLIC_FEED_UPDATES.get("pagasa")),
+            "gdacs": _age(PUBLIC_FEED_UPDATES.get("gdacs")),
+            "usgs": _age(vers_seismic.STATE["last_ok"]),
+        },
+    })
+
+
+def _age(stamp):
+    return int(time.time() - stamp) if stamp else None
+
+@app.route("/dashboard")
 def index():
-    is_operator = session.get('logged_in', False)
     html = get_index_html().replace("__OWM_API_KEY__", OWM_API_KEY)
-    html = html.replace("__IS_OPERATOR__", "true" if is_operator else "false")
+    html = html.replace("__IS_OPERATOR__", "true")
+    html = html.replace("__AREA_CODE__", html_escape(AREA_CODE))
     return html
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
     error = None
+    if request.method == "GET" and session.get("logged_in"):
+        return redirect(url_for("index"))
     if request.method == "POST":
         if _login_rate_limited():
             error = "Too many failed attempts. Please wait a few minutes and try again."
             write_audit("LOGIN_RATE_LIMITED", f"ip={request.remote_addr}", session_id="system")
         else:
+            area_code = request.form.get("area_code", "").strip().upper()
             username = request.form.get("username", "")
             password = request.form.get("password", "")
-            if username == "operator" and secrets.compare_digest(password, DASHBOARD_PASSWORD):
-                session["logged_in"] = True
+            area_ok = secrets.compare_digest(area_code.encode(), AREA_CODE.encode())
+            pass_ok = secrets.compare_digest(password.encode(), DASHBOARD_PASSWORD.encode())
+            if area_ok and username == "operator" and pass_ok:
+                session.clear()
+                session.update(logged_in=True, username="operator", area_code=AREA_CODE)
+                session.permanent = True
                 _clear_login_attempts()
                 write_audit("LOGIN_SUCCESS", f"user={username}", session_id="operator")
                 return redirect(url_for("index"))
             else:
-                error = "Invalid username or password"
+                error = "Invalid area code, username or password"
                 _record_login_attempt()
-                write_audit("LOGIN_FAILURE", f"user={username} ip={request.remote_addr}", session_id="system")
+                write_audit("LOGIN_FAILURE", f"area={area_code[:16]} user={username} ip={request.remote_addr}", session_id="system")
             
-    html = """
-    <!DOCTYPE html>
-    <html>
-    <head>
-        <title>VERS Login</title>
-        <meta name="viewport" content="width=device-width, initial-scale=1">
-        <link rel="preconnect" href="https://fonts.googleapis.com">
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-        <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-        <style>
-            * { box-sizing: border-box; }
-            body {
-                background: #070b0d;
-                background-image: radial-gradient(circle at 50% -20%, rgba(0, 255, 102, 0.05), transparent 60%);
-                color: #e2f1e8;
-                font-family: 'Inter', system-ui, sans-serif;
-                margin: 0;
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                min-height: 100vh;
-                padding: 20px;
-            }
-            .login-card {
-                background: rgba(13, 20, 26, 0.7);
-                backdrop-filter: blur(16px);
-                -webkit-backdrop-filter: blur(16px);
-                border: 1px solid rgba(30, 54, 64, 0.6);
-                border-top: 4px solid #00ff66;
-                padding: 40px;
-                border-radius: 16px;
-                width: 100%;
-                max-width: 420px;
-                box-shadow: 0 12px 48px rgba(0,0,0,0.6);
-            }
-            h1 {
-                font-size: 24px;
-                color: #fff;
-                margin: 0 0 8px;
-                text-transform: uppercase;
-                letter-spacing: 0.5px;
-                font-weight: 700;
-            }
-            p.subtitle {
-                font-size: 13px;
-                color: #8a9fa0;
-                margin: 0 0 28px;
-                line-height: 1.5;
-            }
-            .form-group {
-                margin-bottom: 24px;
-            }
-            label {
-                display: block;
-                font-size: 11px;
-                color: #00bcd4;
-                text-transform: uppercase;
-                font-weight: 600;
-                letter-spacing: 1px;
-                margin-bottom: 8px;
-            }
-            input[type="text"], input[type="password"] {
-                width: 100%;
-                padding: 12px 14px;
-                background: rgba(0,0,0,0.2);
-                border: 1px solid rgba(30, 54, 64, 0.6);
-                color: #e2f1e8;
-                border-radius: 8px;
-                font-size: 14px;
-                outline: none;
-                transition: all 0.2s;
-                font-family: 'Inter', system-ui, sans-serif;
-            }
-            input[type="text"]:focus, input[type="password"]:focus {
-                border-color: #00ff66;
-                box-shadow: 0 0 0 3px rgba(0,255,102,0.15);
-            }
-            button {
-                width: 100%;
-                padding: 14px;
-                background: #00ff66;
-                color: #000;
-                border: none;
-                border-radius: 8px;
-                font-size: 15px;
-                font-weight: 700;
-                cursor: pointer;
-                text-transform: uppercase;
-                letter-spacing: 1px;
-                transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-            }
-            button:hover {
-                background: #00cc55;
-                transform: translateY(-2px);
-                box-shadow: 0 8px 20px rgba(0,255,102,0.3);
-            }
-            .error-box {
-                background: rgba(255, 71, 87, 0.08);
-                border: 1px solid #ff4757;
-                color: #ff4757;
-                padding: 12px;
-                border-radius: 8px;
-                font-size: 13px;
-                margin-bottom: 24px;
-                text-align: center;
-                font-weight: 500;
-            }
-        </style>
-    </head>
-    <body>
-        <div class="login-card">
-            <h1>VERS System Access</h1>
-            <p class="subtitle">Versatile Emergency Response Dashboard Gate</p>
-            
-            """ + (f'<div class="error-box">{error}</div>' if error else '') + """
-            
-            <form method="POST">
-                <div class="form-group">
-                    <label>Username</label>
-                    <input type="text" name="username" placeholder="operator" required autofocus>
-                </div>
-                <div class="form-group">
-                    <label>Password</label>
-                    <input type="password" name="password" placeholder="••••••••" required>
-                </div>
-                <button type="submit">Unlock Dashboard</button>
-            </form>
-        </div>
-    </body>
-    </html>
-    """
-    return render_template_string(html)
+    return render_template("login.html", error=error)
+
+def _kiosk_token():
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".kiosk_token"), encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+@app.route("/kiosk-login")
+def kiosk_login():
+    # Auto sign-in for the Pi's own HDMI kiosk browser only. Requests through the
+    # Cloudflare tunnel also arrive from loopback, so reject anything carrying CF headers.
+    token = _kiosk_token()
+    provided = request.args.get("key", "")
+    from_tunnel = any(h in request.headers for h in ("CF-Connecting-IP", "CF-Ray", "Cf-Visitor"))
+    if (from_tunnel or request.remote_addr not in ("127.0.0.1", "::1") or not token
+            or not secrets.compare_digest(provided.encode(), token.encode())):
+        write_audit("KIOSK_LOGIN_DENIED", "ip=%s" % (request.headers.get("CF-Connecting-IP") or request.remote_addr), session_id="system")
+        abort(403)
+    session.clear()
+    session.update(logged_in=True, username="kiosk", area_code=AREA_CODE)
+    write_audit("KIOSK_LOGIN", "local HDMI kiosk signed in", session_id="kiosk")
+    return redirect(url_for("index", kiosk=1))
+
+# ---------- Audio: spoken alerts and the Pi's speaker volume ----------
+_TTS_DIR = os.path.join("data", "tts")
+_AUDIO_ENV = dict(os.environ, XDG_RUNTIME_DIR="/run/user/%d" % os.getuid())
+
+def _is_local_kiosk():
+    from_tunnel = any(h in request.headers for h in ("CF-Connecting-IP", "CF-Ray", "Cf-Visitor"))
+    return (not from_tunnel and request.remote_addr in ("127.0.0.1", "::1")
+            and session.get("logged_in") and session.get("username") == "kiosk")
+
+@app.route("/api/tts")
+def api_tts():
+    """Speech for alert text, made on the Pi with espeak-ng so it works offline and
+    does not depend on the browser having voices installed. Cached by text."""
+    if not session.get("logged_in"):
+        return jsonify({"status": "error", "message": "Sign in first"}), 401
+    import hashlib, subprocess
+    text = re.sub(r"\s+", " ", request.args.get("text", "")).strip()[:280]
+    if not text:
+        return jsonify({"status": "error", "message": "No text"}), 400
+    os.makedirs(_TTS_DIR, exist_ok=True)
+    path = os.path.join(_TTS_DIR, hashlib.sha1(text.encode("utf-8")).hexdigest()[:24] + ".wav")
+    if not os.path.exists(path):
+        try:
+            files = sorted((os.path.join(_TTS_DIR, f) for f in os.listdir(_TTS_DIR)), key=os.path.getmtime)
+            for old in files[:-400]:
+                os.remove(old)
+        except OSError:
+            pass
+        tmp = path + ".tmp"
+        try:
+            subprocess.run(["espeak-ng", "-v", "en-us+m3", "-s", "148", "-p", "42", "-a", "190", "-w", tmp, "--", text],
+                           timeout=20, check=True, capture_output=True)
+            os.replace(tmp, path)
+        except Exception as e:
+            return jsonify({"status": "error", "message": "Speech engine failed: %s" % e}), 500
+    return send_file(path, mimetype="audio/wav", conditional=True, max_age=86400)
+
+def _read_volume():
+    import subprocess
+    out = subprocess.run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"], env=_AUDIO_ENV,
+                         capture_output=True, text=True, timeout=5).stdout
+    m = re.search(r"Volume:\s*([\d.]+)", out)
+    return {"volume": round(float(m.group(1)) * 100) if m else None, "muted": "MUTED" in out}
+
+@app.route("/api/volume", methods=["GET", "POST"])
+def api_volume():
+    """Level of the speakers on the Pi's own display. Only the HDMI kiosk may change it."""
+    if not _is_local_kiosk():
+        return jsonify({"status": "error", "message": "Only the station's own screen can change its speaker volume"}), 403
+    import subprocess
+    try:
+        if request.method == "POST":
+            body = request.get_json(silent=True) or {}
+            if "volume" in body:
+                v = max(0, min(100, int(body["volume"])))
+                subprocess.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "%.2f" % (v / 100)], env=_AUDIO_ENV, timeout=5, check=True)
+            if "muted" in body:
+                subprocess.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "1" if body["muted"] else "0"], env=_AUDIO_ENV, timeout=5, check=True)
+        return jsonify(dict(status="ok", **_read_volume()))
+    except Exception as e:
+        return jsonify({"status": "error", "message": "Could not reach the audio system: %s" % e}), 500
 
 @app.route("/logout")
 def logout():
-    session.pop("logged_in", None)
+    session.clear()
     write_audit("LOGOUT", "operator logged out", session_id="operator")
-    return redirect(url_for("login"))
+    return redirect("/")
 
 @app.route("/api/auth/status")
 def auth_status():
-    return jsonify({"logged_in": session.get('logged_in', False)})
+    return jsonify({"logged_in": bool(session.get("logged_in"))})
+
+
+@app.route('/api/devices/latest')
+def get_latest_devices_api():
+    return jsonify({"status": "ok", "devices": LATEST_DEVICES})
 
 @app.route('/api/stats')
 @require_login
@@ -1232,6 +1272,7 @@ def api_simulate():
     data['is_faulty'] = is_faulty
     
     log_sensor(device_id, data)
+    LATEST_DEVICES[device_id] = data
     
     if risk_score > 50 or is_faulty:
         process_abnormal_data(device_id, data, risk_score, emergencies, is_faulty)
@@ -1251,7 +1292,7 @@ def api_emergency():
 @app.route("/api/history")
 def api_history():
     """Returns historical logs in chronological order (default last 1500)"""
-    limit = request.args.get("limit", 1500, type=int)
+    limit = max(1, min(request.args.get("limit", 1500, type=int), 10000))
     conn = db_connect()
     c = conn.cursor()
     c.execute("SELECT device_id, timestamp, payload FROM sensor_logs ORDER BY id DESC LIMIT ?", (limit,))
@@ -1305,10 +1346,10 @@ def api_dispatch():
     # Send SMTP Email Alert for Manual Dispatch Override
     color_accent = "#00bcd4"
     content_html = f"""
-    <p>A manual operator override warning has been broadcasted for monitoring node <span class="highlight">{device_id}</span>.</p>
+    <p>A manual operator override warning has been broadcasted for monitoring node <span class="highlight">{escape(str(device_id))}</span>.</p>
     <h3 style="color: {color_accent}; margin-top: 20px;">Custom Dispatch Instructions:</h3>
     <p style="background-color: #071018; padding: 15px; border-left: 4px solid {color_accent}; border-radius: 4px; font-weight: bold; color: #cfe8d6;">
-        {instruction}
+        {escape(str(instruction))}
     </p>
     <p style="margin-top: 20px;">This command has been broadcasted and announced to all active client units.</p>
     <a href="http://localhost:5000" class="button" style="background-color: {color_accent};">Open Dashboard</a>
@@ -1520,7 +1561,7 @@ def api_audit():
 # =========================
 @app.route("/api/auth/key")
 def api_auth_key():
-    """Returns the current API key (no auth required — operators use this once to retrieve it)"""
+    """Return the API key to a signed-in operator."""
     return jsonify({"api_key": API_KEY})
 
 # =========================
@@ -1862,7 +1903,34 @@ def api_broadcast():
     
     # Broadcast to dashboard Socket.IO namespace
     socketio.emit("operator_broadcast", {"message": message, "timestamp": datetime.now().strftime("%H:%M:%S")}, namespace="/dashboard")
-    return jsonify({"status": "ok", "message": "Broadcast sent"})
+
+    # ...and to the field nodes over MQTT (they show it on the OLED and sound the buzzer).
+    # Optional "device_id" targets one node (vers/cmd/<id>); otherwise every node gets it.
+    device_id = str(data.get("device_id") or "").strip()
+    topic = f"vers/cmd/{device_id}" if re.fullmatch(r"[A-Za-z0-9_\-]{1,15}", device_id) else MQTT_CMD_TOPIC_ALL
+    level = data.get("level", 1)
+    level = level if isinstance(level, int) and 1 <= level <= 3 else 1
+    node_msg = {"title": "VERS BROADCAST", "message": message[:120], "level": level,
+                "timestamp": datetime.now(timezone.utc).isoformat()}
+    sent = False
+    try:
+        sent = mqtt_client.is_connected() and mqtt_client.publish(topic, json.dumps(node_msg), qos=1).rc == 0
+    except Exception as e:
+        print("Broadcast to nodes failed:", e)
+    return jsonify({"status": "ok", "message": "Broadcast sent", "nodes_topic": topic, "nodes_sent": bool(sent)})
+
+@app.route("/api/broadcast/clear", methods=["POST"])
+@require_login
+def api_broadcast_clear():
+    """Removes the operator broadcast from every node screen."""
+    write_audit("OPERATOR_BROADCAST_CLEAR", "nodes", session_id="operator")
+    sent = False
+    try:
+        sent = mqtt_client.is_connected() and mqtt_client.publish(
+            MQTT_CMD_TOPIC_ALL, json.dumps({"action": "CLEAR_BROADCAST"}), qos=1).rc == 0
+    except Exception as e:
+        print("Broadcast clear failed:", e)
+    return jsonify({"status": "ok", "nodes_sent": bool(sent)})
 
 # =========================
 # FEATURE 1: PAGASA BULLETIN
@@ -1932,10 +2000,108 @@ def get_pagasa_bulletin():
 
 # Connection tracking
 CONNECTED_CLIENTS = set()
+
+LATEST_DEVICES = {}
+
+def preload_latest_devices():
+    global LATEST_DEVICES
+    try:
+        conn = db_connect()
+        c = conn.cursor()
+        c.execute("""
+            SELECT s1.device_id, s1.payload 
+            FROM sensor_logs s1
+            INNER JOIN (
+                SELECT device_id, MAX(id) as max_id 
+                FROM sensor_logs 
+                GROUP BY device_id
+            ) s2 ON s1.id = s2.max_id
+        """)
+        rows = c.fetchall()
+        for did, p_str in rows:
+            try:
+                LATEST_DEVICES[did] = json.loads(p_str)
+            except Exception:
+                pass
+        conn.close()
+        print(f"[VERS] Preloaded latest telemetry for {len(LATEST_DEVICES)} devices: {list(LATEST_DEVICES.keys())}")
+    except Exception as e:
+        print("[VERS] Failed to preload latest devices:", e)
+
 TOTAL_CONNECTIONS_EVER = 0
 
 CACHED_WARNINGS = {"gdacs": {"features": []}, "pagasa": {"features": []}}
 CACHED_WARNINGS_JSON = '{"status": "ok", "data": {"gdacs": {"features": []}, "pagasa": {"features": []}}}'
+
+PUBLIC_FEED_UPDATES = {}
+
+vers_public.register(app, CACHED_WARNINGS, PUBLIC_FEED_UPDATES, db_connect)
+
+
+@app.route("/overview")
+def public_overview():
+    return render_template("public.html")
+
+
+@app.route("/api/public/status")
+def public_status():
+    feeds = {}
+    for name in ("pagasa", "gdacs"):
+        last_update = PUBLIC_FEED_UPDATES.get(name)
+        feeds[name] = {
+            "updated": datetime.fromtimestamp(last_update, timezone.utc).isoformat() if last_update else None,
+            "fresh": bool(last_update and time.time() - last_update < 720),
+        }
+    return jsonify({"feeds": feeds})
+
+
+# =========================
+# HYBRID MAP TILE CACHE
+# =========================
+# Tiles are fetched once through the Pi and kept on disk, so the map still loads on a weak or
+# lost connection (stale copies are served when the fetch fails). Operator-only, so the public
+# tunnel cannot be used as a tile proxy.
+TILE_CACHE_DIR = os.path.join("data", "tilecache", "hybrid")
+TILE_MAX_AGE = 30 * 86400
+_TILE_OFFLINE_UNTIL = 0
+
+@app.route('/tiles/hybrid/<int:z>/<int:x>/<int:y>.jpg')
+def hybrid_tile(z, x, y):
+    if not (0 <= z <= 21 and 0 <= x < 2 ** z and 0 <= y < 2 ** z):
+        abort(404)
+    path = os.path.join(TILE_CACHE_DIR, str(z), str(x), f"{y}.jpg")
+    fresh = os.path.exists(path) and time.time() - os.path.getmtime(path) < TILE_MAX_AGE
+    global _TILE_OFFLINE_UNTIL
+    if not fresh and time.time() >= _TILE_OFFLINE_UNTIL:
+        try:
+            import requests
+            r = requests.get(f"https://mt{(x + y) % 4}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}",
+                             headers={"User-Agent": "Mozilla/5.0"}, timeout=6)
+            if r.status_code == 200 and r.headers.get("Content-Type", "").startswith("image/"):
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                tmp = path + ".part"
+                with open(tmp, "wb") as f:
+                    f.write(r.content)
+                os.replace(tmp, path)
+        except Exception:
+            # offline or very slow: stop trying for a minute so the map does not wait on every tile
+            _TILE_OFFLINE_UNTIL = time.time() + 60
+    if not os.path.exists(path):
+        abort(404)
+    resp = send_file(path, mimetype="image/jpeg", conditional=True, max_age=7 * 86400)
+    resp.headers["Cache-Control"] = "private, max-age=604800"
+    return resp
+
+@app.route('/api/rewind', methods=['GET'])
+def api_rewind():
+    """Logged warning states, cyclone tracks and events for a replay window."""
+    start = request.args.get('from', '')
+    end = request.args.get('to', '')
+    try:
+        data = vers_warnlog.rewind(start, end, vers_bulletin.boundaries())
+    except (ValueError, TypeError):
+        return jsonify({"status": "error", "message": "from/to must be ISO dates"}), 400
+    return jsonify({"status": "ok", "data": data, "coverage": vers_warnlog.coverage()})
 
 @app.route('/api/warnings', methods=['GET'])
 def get_all_warnings():
@@ -1947,210 +2113,7 @@ def get_all_warnings():
 # =========================
 @app.route('/report', methods=['GET'])
 def public_report_form():
-    html = """
-    <!DOCTYPE html>
-    <html lang="en">
-    <head>
-        <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>VERS - Report Incident</title>
-        <link rel="preconnect" href="https://fonts.googleapis.com">
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-        <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-        <style>
-            * { margin: 0; padding: 0; box-sizing: border-box; }
-            body { background: #070b0d; background-image: radial-gradient(circle at 50% -20%, rgba(0, 255, 102, 0.05), transparent 60%); color: #e2f1e8; font-family: 'Inter', system-ui, sans-serif; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
-            .report-card { background: rgba(13, 20, 26, 0.7); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border: 1px solid rgba(30, 54, 64, 0.6); border-top: 4px solid #00ff66; border-radius: 16px; padding: 32px; width: 100%; max-width: 480px; box-shadow: 0 12px 48px rgba(0,0,0,0.6); }
-            h2 { color: #00ff66; font-size: 22px; margin-bottom: 8px; font-weight: 700; letter-spacing: -0.5px; }
-            .subtitle { color: #8a9fa0; font-size: 13px; margin-bottom: 28px; line-height: 1.5; }
-            .form-group { margin-bottom: 20px; }
-            label { display: block; font-size: 11px; color: #00bcd4; text-transform: uppercase; font-weight: 600; letter-spacing: 1px; margin-bottom: 8px; }
-            select, textarea, input[type="text"] { width: 100%; padding: 12px 14px; background: rgba(0,0,0,0.2); border: 1px solid rgba(30, 54, 64, 0.6); color: #e2f1e8; border-radius: 8px; font-size: 14px; outline: none; transition: all 0.2s; font-family: 'Inter', system-ui, sans-serif; }
-            select:focus, textarea:focus, input[type="text"]:focus { border-color: #00ff66; box-shadow: 0 0 0 3px rgba(0,255,102,0.15); }
-            textarea { resize: vertical; min-height: 100px; }
-            .loc-row { display: flex; gap: 10px; align-items: center; }
-            .loc-btn { flex: 1; padding: 14px; background: linear-gradient(135deg, #00bcd4, #0097a7); color: #fff; border: none; border-radius: 8px; font-size: 14px; font-weight: 600; cursor: pointer; transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1); text-align: center; box-shadow: 0 4px 12px rgba(0,188,212,0.2); }
-            .loc-btn:hover { transform: translateY(-2px); box-shadow: 0 6px 16px rgba(0,188,212,0.4); }
-            .loc-btn:active { transform: translateY(0); }
-            .loc-btn.success { background: linear-gradient(135deg, #00ff66, #00cc55); color: #000; box-shadow: 0 4px 12px rgba(0,255,102,0.2); }
-            .loc-status { font-size: 12px; color: #8a9fa0; margin-top: 8px; font-weight: 500; }
-            .upload-area { border: 2px dashed rgba(30, 54, 64, 0.8); border-radius: 12px; padding: 24px; text-align: center; cursor: pointer; transition: all 0.2s; position: relative; overflow: hidden; background: rgba(0,0,0,0.1); }
-            .upload-area:hover { border-color: #00bcd4; background: rgba(0,188,212,0.05); }
-            .upload-area.has-file { border-color: #00ff66; border-style: solid; background: rgba(0,255,102,0.05); }
-            .upload-area input[type="file"] { position: absolute; top: 0; left: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-            .upload-icon { font-size: 36px; margin-bottom: 12px; transition: transform 0.2s; }
-            .upload-area:hover .upload-icon { transform: scale(1.1); }
-            .upload-text { font-size: 13px; color: #8a9fa0; font-weight: 500; }
-            .upload-preview { max-width: 100%; max-height: 200px; border-radius: 8px; margin-top: 16px; display: none; box-shadow: 0 4px 12px rgba(0,0,0,0.3); }
-            .submit-btn { width: 100%; padding: 16px; background: #00ff66; color: #000; border: none; border-radius: 8px; font-size: 15px; font-weight: 700; cursor: pointer; text-transform: uppercase; letter-spacing: 1px; transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1); margin-top: 12px; }
-            .submit-btn:hover { background: #00cc55; transform: translateY(-2px); box-shadow: 0 8px 20px rgba(0,255,102,0.3); }
-            .submit-btn:disabled { background: rgba(30, 54, 64, 0.6); color: #8a9fa0; cursor: not-allowed; transform: none; box-shadow: none; }
-            .success-msg { display: none; text-align: center; padding: 40px 20px; }
-            .success-msg .check { font-size: 56px; margin-bottom: 16px; animation: scaleIn 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275); }
-            @keyframes scaleIn { from { transform: scale(0); } to { transform: scale(1); } }
-            .success-msg h3 { color: #00ff66; margin-bottom: 12px; font-size: 24px; font-weight: 700; }
-            .success-msg p { color: #e2f1e8; font-size: 14px; line-height: 1.6; }
-            .back-link { display: inline-block; margin-top: 24px; color: #00bcd4; text-decoration: none; font-size: 14px; font-weight: 600; padding: 12px 24px; border: 1px solid rgba(0,188,212,0.3); border-radius: 6px; transition: all 0.2s; }
-            .back-link:hover { color: #00ff66; border-color: #00ff66; background: rgba(0,255,102,0.05); }
-        </style>
-    </head>
-    <body>
-        <div class="report-card">
-            <div id="formView">
-                <h2>📢 Report an Incident</h2>
-                <p class="subtitle">Help your community by reporting disasters and risks in your area</p>
-                
-                <form id="reportForm" enctype="multipart/form-data">
-                    <div class="form-group">
-                        <label>Type of Incident</label>
-                        <select id="report_type" required>
-                            <option value="Flood">🌊 Flood</option>
-                            <option value="Fire">🔥 Fire</option>
-                            <option value="Landslide">⛰️ Landslide</option>
-                            <option value="Earthquake Damage">🏚️ Earthquake Damage</option>
-                            <option value="Road Blocked">🚧 Road Blocked</option>
-                            <option value="Fallen Tree">🌳 Fallen Tree</option>
-                            <option value="Power Outage">⚡ Power Outage</option>
-                            <option value="Stranded Persons">🆘 Stranded Persons</option>
-                            <option value="Other">📋 Other</option>
-                        </select>
-                    </div>
-                    
-                    <div class="form-group">
-                        <label>Description</label>
-                        <textarea id="description" placeholder="Describe the situation in detail..." required></textarea>
-                    </div>
-                    
-                    <div class="form-group">
-                        <label>📷 Photo Evidence</label>
-                        <div class="upload-area" id="uploadArea">
-                            <div class="upload-icon">📸</div>
-                            <div class="upload-text" id="uploadText">Tap to take a photo or choose from gallery</div>
-                            <input type="file" id="imageInput" accept="image/*" capture="environment">
-                            <img class="upload-preview" id="imagePreview">
-                        </div>
-                    </div>
-                    
-                    <div class="form-group">
-                        <label>📍 Your Location</label>
-                        <div class="loc-row">
-                            <button type="button" class="loc-btn" id="locBtn" onclick="getLocation()">📍 Use My Location</button>
-                        </div>
-                        <div class="loc-status" id="locStatus">Location not yet captured</div>
-                        <input type="hidden" id="lat">
-                        <input type="hidden" id="lon">
-                    </div>
-                    
-                    <div class="form-group">
-                        <label>Your Name (Optional)</label>
-                        <input type="text" id="reporter_name" placeholder="Anonymous">
-                    </div>
-                    
-                    <button type="submit" class="submit-btn" id="submitBtn">📤 Submit Report</button>
-                </form>
-            </div>
-            
-            <div class="success-msg" id="successView">
-                <div class="check">✅</div>
-                <h3>Report Submitted!</h3>
-                <p>Thank you for helping your community. Operators have been notified and your report is now visible on the monitoring dashboard.</p>
-                <a href="/report" class="back-link">← Submit Another Report</a>
-                <br>
-                <a href="/" class="back-link">🗺️ View Live Dashboard</a>
-            </div>
-        </div>
-        
-        <script>
-            function getLocation() {
-                const btn = document.getElementById('locBtn');
-                const status = document.getElementById('locStatus');
-                btn.textContent = '⏳ Getting location...';
-                btn.disabled = true;
-                
-                if (navigator.geolocation) {
-                    navigator.geolocation.getCurrentPosition(
-                        pos => {
-                            document.getElementById('lat').value = pos.coords.latitude;
-                            document.getElementById('lon').value = pos.coords.longitude;
-                            btn.textContent = '✅ Location Captured!';
-                            btn.classList.add('success');
-                            status.textContent = `📍 ${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)}`;
-                            status.style.color = '#00ff66';
-                        },
-                        err => {
-                            btn.textContent = '❌ Failed - Try Again';
-                            btn.disabled = false;
-                            status.textContent = 'Could not get location. Please allow GPS access.';
-                            status.style.color = '#ff5050';
-                        },
-                        { enableHighAccuracy: true, timeout: 10000 }
-                    );
-                } else {
-                    status.textContent = 'GPS not supported on this device';
-                    status.style.color = '#ff5050';
-                    btn.textContent = '❌ Not Supported';
-                }
-            }
-            
-            // Image preview
-            document.getElementById('imageInput').addEventListener('change', function(e) {
-                const file = e.target.files[0];
-                if (file) {
-                    const preview = document.getElementById('imagePreview');
-                    const reader = new FileReader();
-                    reader.onload = function(ev) {
-                        preview.src = ev.target.result;
-                        preview.style.display = 'block';
-                        document.getElementById('uploadArea').classList.add('has-file');
-                        document.getElementById('uploadText').textContent = file.name;
-                    };
-                    reader.readAsDataURL(file);
-                }
-            });
-            
-            // Form submission
-            document.getElementById('reportForm').onsubmit = async (e) => {
-                e.preventDefault();
-                const btn = document.getElementById('submitBtn');
-                btn.disabled = true;
-                btn.textContent = '⏳ Submitting...';
-                
-                const formData = new FormData();
-                formData.append('report_type', document.getElementById('report_type').value);
-                formData.append('description', document.getElementById('description').value);
-                formData.append('reporter_name', document.getElementById('reporter_name').value);
-                formData.append('lat', document.getElementById('lat').value || 0);
-                formData.append('lon', document.getElementById('lon').value || 0);
-                
-                const imageFile = document.getElementById('imageInput').files[0];
-                if (imageFile) {
-                    formData.append('image', imageFile);
-                }
-                
-                try {
-                    const res = await fetch('/api/reports/submit', {
-                        method: 'POST',
-                        body: formData
-                    });
-                    if (res.ok) {
-                        document.getElementById('formView').style.display = 'none';
-                        document.getElementById('successView').style.display = 'block';
-                    } else {
-                        alert('Error submitting report. Please try again.');
-                        btn.disabled = false;
-                        btn.textContent = '📤 Submit Report';
-                    }
-                } catch(err) {
-                    alert('Network error. Please check your connection.');
-                    btn.disabled = false;
-                    btn.textContent = '📤 Submit Report';
-                }
-            };
-        </script>
-    </body>
-    </html>
-    """
-    return render_template_string(html)
+    return render_template("report.html")
 
 ALLOWED_REPORT_IMAGE_EXTENSIONS = {'jpg', 'jpeg', 'png', 'gif', 'webp'}
 
@@ -2165,10 +2128,18 @@ def _safe_float(value, default=0.0):
 @app.route('/api/reports/submit', methods=['POST'])
 def submit_public_report():
     report_type = request.form.get('report_type', 'Other')
-    desc = request.form.get('description', '')
-    name = request.form.get('reporter_name', '')
+    desc = request.form.get('description', '').strip()
+    name = request.form.get('reporter_name', '').strip()
+    report_types = {
+        'Fire', 'Earthquake Damage', 'Landslide', 'Collapsed Bridge', 'Flood', 'Road Blocked',
+        'Structural Damage', 'Stranded Persons', 'Fallen Tree', 'Power Outage', 'Other',
+    }
+    if report_type not in report_types or not desc or len(desc) > 2000 or len(name) > 100:
+        return jsonify({"status": "error", "message": "Choose an incident type and enter a description of up to 2,000 characters. Names are limited to 100 characters."}), 400
     lat = _safe_float(request.form.get('lat'), 0.0)
     lon = _safe_float(request.form.get('lon'), 0.0)
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return jsonify({"status": "error", "message": "Invalid coordinates."}), 400
     ts = datetime.now(timezone.utc).isoformat()
 
     image_path = ''
@@ -2188,6 +2159,8 @@ def submit_public_report():
             try:
                 from PIL import Image
                 with Image.open(save_path) as im:
+                    if im.width * im.height > 25_000_000:
+                        raise ValueError("Image dimensions exceed the limit")
                     im.verify()
             except Exception:
                 try:
@@ -2200,11 +2173,6 @@ def submit_public_report():
     conn = db_connect()
     try:
         c = conn.cursor()
-        try:
-            c.execute("ALTER TABLE public_reports ADD COLUMN image_path TEXT DEFAULT ''")
-            conn.commit()
-        except:
-            pass
         c.execute("INSERT INTO public_reports (report_type, description, lat, lon, reporter_name, timestamp, image_path) VALUES (?, ?, ?, ?, ?, ?, ?)",
                   (report_type, desc, lat, lon, name, ts, image_path))
         report_id = c.lastrowid
@@ -2224,17 +2192,23 @@ def submit_public_report():
         "status": "unverified"
     }
     socketio.emit('new_public_report', report_data, namespace='/dashboard')
+    socketio.emit('new_public_report', report_data)
     write_audit("PUBLIC_REPORT", f"type={report_type}, id={report_id}", session_id="public")
     
     return jsonify({"status": "ok", "id": report_id})
 
 @app.route('/api/reports', methods=['GET'])
-@require_login
 def get_public_reports():
     conn = db_connect()
     try:
         c = conn.cursor()
-        c.execute("SELECT id, report_type, description, lat, lon, reporter_name, timestamp, status FROM public_reports WHERE datetime(timestamp) >= datetime('now', '-1 day')")
+        c.execute("""
+            SELECT id, report_type, description, lat, lon, reporter_name, timestamp, status, image_path 
+            FROM public_reports 
+            WHERE status != 'dismissed' 
+            ORDER BY id DESC 
+            LIMIT 100
+        """)
         rows = c.fetchall()
         reports = []
         for r in rows:
@@ -2246,11 +2220,62 @@ def get_public_reports():
                 "lon": r[4],
                 "reporter_name": r[5],
                 "timestamp": r[6],
-                "status": r[7]
+                "status": r[7] or 'unverified',
+                "image_path": r[8] or ''
             })
     finally:
         conn.close()
-    return jsonify({"status": "ok", "data": reports})
+    resp = jsonify({"status": "ok", "data": reports})
+    resp.headers["Access-Control-Allow-Origin"] = "*"
+    return resp
+
+@app.route('/api/reports/<int:report_id>/verify', methods=['POST'])
+@require_login
+def verify_public_report(report_id):
+    conn = db_connect()
+    try:
+        c = conn.cursor()
+        c.execute("UPDATE public_reports SET status = 'verified' WHERE id = ?", (report_id,))
+        conn.commit()
+        c.execute("SELECT id, report_type, description, lat, lon, reporter_name, timestamp, status, image_path FROM public_reports WHERE id = ?", (report_id,))
+        row = c.fetchone()
+        if not row:
+            conn.close()
+            return jsonify({"status": "error", "message": "Report not found"}), 404
+        report_data = {
+            "id": row[0], "report_type": row[1], "description": row[2],
+            "lat": row[3], "lon": row[4], "reporter_name": row[5],
+            "timestamp": row[6], "status": row[7], "image_path": row[8] or ''
+        }
+    finally:
+        conn.close()
+    
+    socketio.emit('report_status_updated', {"id": report_id, "status": "verified", "report": report_data}, namespace='/dashboard')
+    socketio.emit('report_status_updated', {"id": report_id, "status": "verified", "report": report_data})
+    write_audit("REPORT_VERIFIED", f"id={report_id}, type={report_data['report_type']}", session_id="operator")
+    
+    resp = jsonify({"status": "ok", "report": report_data})
+    resp.headers["Access-Control-Allow-Origin"] = "*"
+    return resp
+
+@app.route('/api/reports/<int:report_id>/dismiss', methods=['POST'])
+@require_login
+def dismiss_public_report(report_id):
+    conn = db_connect()
+    try:
+        c = conn.cursor()
+        c.execute("UPDATE public_reports SET status = 'dismissed' WHERE id = ?", (report_id,))
+        conn.commit()
+    finally:
+        conn.close()
+    
+    socketio.emit('report_status_updated', {"id": report_id, "status": "dismissed"}, namespace='/dashboard')
+    socketio.emit('report_status_updated', {"id": report_id, "status": "dismissed"})
+    write_audit("REPORT_DISMISSED", f"id={report_id}", session_id="operator")
+    
+    resp = jsonify({"status": "ok", "id": report_id, "status": "dismissed"})
+    resp.headers["Access-Control-Allow-Origin"] = "*"
+    return resp
 
 # =========================
 # FEATURE 3: HISTORICAL HEATMAP DATA
@@ -2474,66 +2499,18 @@ def normalize_name(s):
     return re.sub(r'[^a-z0-9]', '', s)
 
 def parse_pagasa_bulletin(text, all_provinces):
-    """Parses full PAGASA Heavy Rainfall Warning & Advisory text into municipality GeoJSON features."""
-    import re, copy
+    return vers_bulletin.parse(text, all_provinces)
 
-    red_match = re.search(r'RED WARNING LEVEL:\s*(.*?)(?=ASSOCIATED|ORANGE|YELLOW|Meanwhile|$)', text, re.IGNORECASE | re.DOTALL)
-    orange_match = re.search(r'ORANGE WARNING LEVEL:\s*(.*?)(?=ASSOCIATED|YELLOW|RED|Meanwhile|$)', text, re.IGNORECASE | re.DOTALL)
-    yellow_match = re.search(r'YELLOW WARNING LEVEL:\s*(.*?)(?=ASSOCIATED|Meanwhile|RED|ORANGE|$)', text, re.IGNORECASE | re.DOTALL)
-    light_match = re.search(r'Meanwhile,?\s*light to moderate.*?\s*affecting\s*(.*?)(?=which may persist|$)', text, re.IGNORECASE | re.DOTALL)
 
-    red_provs = _extract_provs_from_text(red_match)
-    orange_provs = _extract_provs_from_text(orange_match)
-    yellow_provs = _extract_provs_from_text(yellow_match)
-    light_provs = _extract_provs_from_text(light_match)
-
-    def is_affected(provs_dict, prov_name, city_name):
-        prov_match = prov_name.lower()
-        if prov_match in ["metropolitan manila", "ncr, national capital region", "metro manila", "ncr", "national capital region"]:
-            prov_match = "metro manila"
-        norm_prov = normalize_name(prov_match)
-        for k, v in provs_dict.items():
-            k_norm = normalize_name(k)
-            if k_norm == norm_prov or k_norm in norm_prov or norm_prov in k_norm:
-                if not v: return True
-                norm_city = normalize_name(city_name)
-                for c in v:
-                    norm_c = normalize_name(c)
-                    if norm_c in norm_city or norm_city in norm_c: return True
-        return False
-
-    active_warnings = []
-    for feature in all_provinces.get('features', []):
-        f = copy.deepcopy(feature)
-        prov_name = f['properties'].get('PROVINCE', '')
-        city_name = f['properties'].get('NAME_2', '')
-
-        if is_affected(red_provs, prov_name, city_name):
-            f['properties']['name'] = f"{city_name}, {prov_name}"
-            f['properties']['alertlevel'] = "Red"
-            f['properties']['rainfall_rate'] = "Torrential (>30 mm/h)"
-            f['properties']['description'] = "Serious FLOODING is expected in low-lying & lakeshore areas. Evacuation advised."
-            active_warnings.append(f)
-        elif is_affected(orange_provs, prov_name, city_name):
-            f['properties']['name'] = f"{city_name}, {prov_name}"
-            f['properties']['alertlevel'] = "Orange"
-            f['properties']['rainfall_rate'] = "Intense (15-30 mm/h)"
-            f['properties']['description'] = "FLOODING is THREATENING in flood-prone areas. High alert active."
-            active_warnings.append(f)
-        elif is_affected(yellow_provs, prov_name, city_name):
-            f['properties']['name'] = f"{city_name}, {prov_name}"
-            f['properties']['alertlevel'] = "Yellow"
-            f['properties']['rainfall_rate'] = "Heavy (7.5-15 mm/h)"
-            f['properties']['description'] = "Possible FLOODING in low-lying areas. Community preparedness active."
-            active_warnings.append(f)
-        elif is_affected(light_provs, prov_name, city_name):
-            f['properties']['name'] = f"{city_name}, {prov_name}"
-            f['properties']['alertlevel'] = "Advisory"
-            f['properties']['rainfall_rate'] = "Light-to-Moderate with Occasional Heavy (2.5-7.5 mm/h)"
-            f['properties']['description'] = "Thunderstorms & occasional heavy rains which may persist for 3 hours."
-            active_warnings.append(f)
-
-    return active_warnings
+@app.route('/api/warnings/clear', methods=['POST'])
+def clear_all_warnings_api():
+    global CACHED_WARNINGS, CACHED_WARNINGS_JSON
+    CACHED_WARNINGS["pagasa"] = {"type": "FeatureCollection", "features": []}
+    CACHED_WARNINGS["gdacs"] = {"type": "FeatureCollection", "features": []}
+    CACHED_WARNINGS_JSON = json.dumps({"status": "ok", "data": CACHED_WARNINGS})
+    if socketio:
+        socketio.emit("warnings_update", CACHED_WARNINGS, namespace="/dashboard")
+    return jsonify({"status": "ok", "message": "All warnings cleared successfully"})
 
 @app.route('/api/warnings/bulletin', methods=['POST'])
 def post_manual_bulletin():
@@ -2544,10 +2521,13 @@ def post_manual_bulletin():
     if not text:
         return jsonify({"status": "error", "message": "Text is required"}), 400
 
-    with open('static/municities.json', 'r') as f:
-        all_provinces = json.load(f)
+    all_provinces = vers_bulletin.boundaries()
 
     active_warnings = parse_pagasa_bulletin(text, all_provinces)
+    try:
+        vers_warnlog.log_bulletin(text, active_warnings, dict(vers_bulletin.INFO), source="manual:operator")
+    except Exception as e:
+        print("Warning log (manual) error:", e)
     CACHED_WARNINGS["pagasa"] = {
         "type": "FeatureCollection",
         "features": active_warnings
@@ -2564,37 +2544,26 @@ def _threat_polling_task():
     from bs4 import BeautifulSoup
     import re
     
-    with open('static/municities.json', 'r') as f:
-        all_provinces = json.load(f)
+    all_provinces = vers_bulletin.boundaries()
 
-    # Initial seeding with current Habagat / Monsoon warning if available
-    initial_text = """
-    Heavy Rainfall Warning No. 2-A #NCR_PRSD
-    Weather System: Southwest Monsoon (Habagat)
-    ORANGE WARNING LEVEL: Bataan and Zambales(Olongapo, Subic, San Antonio, Castillejos, San Marcelino, San Narciso, San Felipe, Cabangan, Botolan).
-    ASSOCIATED HAZARD: FLOODING is THREATENING.
-    YELLOW WARNING LEVEL: Metro Manila, Zambales(Candelaria, Iba, Masinloc, Palauig, Santa Cruz), Pampanga(Floridablanca, Lubao, Sasmuan, Macabebe, Masantol, Guagua, Porac, Angeles, Santa Rita, Minalin, Bacolor, San Fernando, Mexico, Apalit, San Simon, Santo Tomas, San Luis, Mabalacat), Tarlac(Bamban, Capas, San Jose), Bulacan(Hagonoy, Paombong, Calumpit, Pulilan, Malolos, Bulakan, Obando, Meycauayan), Batangas(Nasugbu, Lian, Calatagan, Balayan, Tuy) and Cavite(Maragondon, Alfonso, Magallanes, General Emilio Aguinaldo, Ternate, Naic, Indang, Trece Martires, Tanza, Rosario, Noveleta, Cavite City, Kawit, General Trias, Imus, Bacoor).
-    ASSOCIATED HAZARD: FLOODING in flood-prone areas.
-    Meanwhile, light to moderate with occasional heavy rains affecting Tarlac(Mayantoc, San Clemente, Camiling, Santa Ignacia, Gerona, Concepcion, Anao, La Paz, Paniqui, Pura, Ramos, San Manuel, Victoria, Moncada, Tarlac City), Pampanga(Arayat, Candaba, Magalang, Santa Ana), Nueva Ecija(Cabiao, Licab, Zaragoza, San Antonio), Batangas(Calaca, Lemery, Laurel, Talisay, Tanauan, Agoncillo, San Nicolas, Taal), Cavite(Tagaytay, Amadeo, Mendez, Silang, Carmona, Dasmarinas, Gen. Mariano Alvarez), Laguna(San Pedro, Binan, Santa Rosa, Cabuyao, Calamba), Bulacan(Baliuag, Plaridel, Guiguinto, Balagtas, Bocaue, Marilao, San Jose del Monte, Santa Maria, Pandi, Bustos, Norzagaray, Dona Remedios Trinidad, Angat), Rizal(Rodriguez, Cainta, Taytay, Angono, Binangonan, Cardona) and Quezon(General Nakar, Infanta, Real, Panukulan, Burdeos) which may persist within 3 hours and may affect nearby areas.
-    """
-    try:
-        init_warnings = parse_pagasa_bulletin(initial_text, all_provinces)
-        CACHED_WARNINGS["pagasa"] = {
-            "type": "FeatureCollection",
-            "features": init_warnings
-        }
-        CACHED_WARNINGS_JSON = json.dumps({"status": "ok", "data": CACHED_WARNINGS})
-    except Exception as e:
-        print("Initial PAGASA Seed Error:", e)
+    # Clean initial warning state (no stuck simulated warnings)
+    CACHED_WARNINGS["pagasa"] = {
+        "type": "FeatureCollection",
+        "features": []
+    }
+    CACHED_WARNINGS_JSON = json.dumps({"status": "ok", "data": CACHED_WARNINGS})
         
     while True:
         try:
-            # Poll GDACS
-            url = 'https://www.gdacs.org/gdacsapi/api/events/geteventlist/MAP?eventtype=TC'
-            req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
-            with urllib.request.urlopen(req, timeout=10) as response:
-                gdacs_data = json.loads(response.read().decode('utf-8'))
+            # Poll GDACS (storms near the Philippines only; the last good copy stays on failure)
+            gdacs_data = vers_gdacs.fetch()
+            if gdacs_data is not None:
                 CACHED_WARNINGS["gdacs"] = gdacs_data
+                PUBLIC_FEED_UPDATES["gdacs"] = time.time()
+                try:
+                    vers_warnlog.log_gdacs(gdacs_data)
+                except Exception as e:
+                    print("Warning log (GDACS) error:", e)
         except Exception as e:
             print("GDACS Poll Error:", e)
 
@@ -2603,16 +2572,23 @@ def _threat_polling_task():
             try:
                 headers = {"User-Agent": "Mozilla/5.0"}
                 res = requests.get("https://www.pagasa.dost.gov.ph/regional-forecast/ncrprsd", headers=headers, timeout=10)
+                res.raise_for_status()
                 eventlet.sleep(0)
                 soup = BeautifulSoup(res.text, 'html.parser')
                 text = soup.get_text(separator=' ')
                 
                 scraped_warnings = parse_pagasa_bulletin(text, all_provinces)
-                if scraped_warnings:
-                    CACHED_WARNINGS["pagasa"] = {
-                        "type": "FeatureCollection",
-                        "features": scraped_warnings
-                    }
+                try:
+                    m = re.search(r"Heavy Rainfall (?:Warning|Advisory)\s+No.*?(?=For more information|$)", text, re.I | re.S)
+                    vers_warnlog.log_bulletin(m.group(0)[:20000] if m else None, scraped_warnings, dict(vers_bulletin.INFO),
+                                              source="pagasa-ncrprsd", url="https://www.pagasa.dost.gov.ph/regional-forecast/ncrprsd")
+                except Exception as e:
+                    print("Warning log (PAGASA) error:", e)
+                CACHED_WARNINGS["pagasa"] = {
+                    "type": "FeatureCollection",
+                    "features": scraped_warnings,
+                }
+                PUBLIC_FEED_UPDATES["pagasa"] = time.time()
             except Exception as e:
                 print("PAGASA Web Scrape Error:", e)
 
@@ -2747,17 +2723,189 @@ _polling_thread.start()
 _fb_thread = Thread(target=_facebook_suspension_poller_task, daemon=True)
 _fb_thread.start()
 
+
+# =========================
+# TUNNEL & MOBILE ACCESS (CLOUDFLARE ONLY)
+# =========================
+def get_active_cloudflare_tunnel_url():
+    configured = os.environ.get("VERS_PUBLIC_URL")
+    if configured:
+        return configured
+
+    # 1. Search /tmp/cloudflared.log for latest trycloudflare.com URL
+    if os.path.exists("/tmp/cloudflared.log"):
+        try:
+            import re
+            with open("/tmp/cloudflared.log", "r") as f:
+                matches = re.findall(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com", f.read())
+                if matches:
+                    return matches[-1]
+        except Exception:
+            pass
+
+    # 2. Search /tmp/tunnel_url.txt
+    if os.path.exists("/tmp/tunnel_url.txt"):
+        try:
+            with open("/tmp/tunnel_url.txt", "r") as f:
+                for line in f:
+                    line = line.strip()
+                    if "trycloudflare.com" in line:
+                        return line
+        except Exception:
+            pass
+
+    return None
+
+@app.route("/api/tunnel-url")
+def get_tunnel_url():
+    cf_url = get_active_cloudflare_tunnel_url()
+    resp = jsonify({
+        "tunnel_url": cf_url,
+        "local_url": f"http://{request.host}",
+        "status": "active" if cf_url else "connecting"
+    })
+    resp.headers["Access-Control-Allow-Origin"] = "*"
+    return resp
+
+@app.route("/api/tunnel-qr.svg")
+def get_tunnel_qr():
+    cf_url = get_active_cloudflare_tunnel_url()
+    # If tunnel is ready, QR ALWAYS encodes the Cloudflare Tunnel URL sent to email
+    url = cf_url if cf_url else f"http://{request.host}"
+    try:
+        import qrcode
+        import qrcode.image.svg
+        import io
+        from flask import Response
+        factory = qrcode.image.svg.SvgPathImage
+        img = qrcode.make(url, image_factory=factory)
+        buf = io.BytesIO()
+        img.save(buf)
+        resp = Response(buf.getvalue(), mimetype="image/svg+xml")
+        resp.headers["Access-Control-Allow-Origin"] = "*"
+        return resp
+    except Exception as e:
+        return f"QR Error: {e}", 500
+
+# =========================
+# SEISMIC ACTIVITY (DOST-PHIVOLCS / USGS)
+# =========================
+@app.route("/api/seismic/history")
+def get_seismic_history():
+    months = request.args.get("months", 6, type=int)
+    min_mag = request.args.get("min_mag", 3.0, type=float)
+    limit = request.args.get("limit", 1500, type=int)
+    
+    cutoff_ms = int((time.time() - (months * 30 * 86400)) * 1000)
+    
+    conn = db_connect()
+    c = conn.cursor()
+    # Check if table exists
+    c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='seismic_events'")
+    if not c.fetchone():
+        conn.close()
+        return jsonify([])
+
+    rows = c.execute("""
+        SELECT id, title, magnitude, depth, lat, lon, place, timestamp, epoch_ms, source, significance
+        FROM seismic_events
+        WHERE epoch_ms >= ? AND magnitude >= ?
+        ORDER BY epoch_ms ASC
+        LIMIT ?
+    """, (cutoff_ms, min_mag, limit)).fetchall()
+    conn.close()
+    
+    events = []
+    for r in rows:
+        events.append({
+            "id": r[0],
+            "title": r[1],
+            "magnitude": r[2],
+            "depth": r[3],
+            "lat": r[4],
+            "lon": r[5],
+            "place": r[6],
+            "timestamp": r[7],
+            "epoch_ms": r[8],
+            "source": r[9],
+            "significance": r[10]
+        })
+    resp = jsonify(events)
+    resp.headers["Access-Control-Allow-Origin"] = "*"
+    return resp
+
+@app.route("/api/seismic/sync", methods=["POST"])
+def sync_seismic_api():
+    try:
+        import urllib.request
+        from datetime import datetime, timedelta, timezone
+        
+        end_time = datetime.now(timezone.utc)
+        start_time = end_time - timedelta(days=180)
+        start_str = start_time.strftime('%Y-%m-%d')
+        end_str = end_time.strftime('%Y-%m-%d')
+        
+        url = (
+            "https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson"
+            f"&starttime={start_str}&endtime={end_str}"
+            "&minlatitude=4.0&maxlatitude=22.0&minlongitude=114.0&maxlongitude=128.0"
+            "&minmagnitude=3.0&orderby=time-asc"
+        )
+        req = urllib.request.Request(url, headers={'User-Agent': 'VERS-Emergency-Monitor/1.0'})
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read().decode('utf-8'))
+            features = data.get('features', [])
+            
+        conn = db_connect()
+        c = conn.cursor()
+        c.execute('''
+            CREATE TABLE IF NOT EXISTS seismic_events (
+                id TEXT PRIMARY KEY, title TEXT, magnitude REAL, depth REAL,
+                lat REAL, lon REAL, place TEXT, timestamp TEXT, epoch_ms INTEGER,
+                source TEXT DEFAULT 'DOST-PHIVOLCS / USGS Seismic Network',
+                significance INTEGER DEFAULT 0, felt_intensity TEXT DEFAULT ''
+            )
+        ''')
+        c.execute('CREATE INDEX IF NOT EXISTS idx_seismic_epoch ON seismic_events(epoch_ms)')
+        
+        count = 0
+        for f in features:
+            props = f.get('properties', {})
+            geom = f.get('geometry', {})
+            coords = geom.get('coordinates', [0, 0, 0])
+            eid = f.get('id')
+            epoch_ms = props.get('time', 0)
+            ts_iso = datetime.fromtimestamp(epoch_ms / 1000.0, timezone.utc).isoformat()
+            
+            c.execute('''
+                INSERT OR REPLACE INTO seismic_events 
+                (id, title, magnitude, depth, lat, lon, place, timestamp, epoch_ms, source, significance)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'USGS', ?)
+            ''', (eid, props.get('title', ''), props.get('mag', 0.0), coords[2] if len(coords) > 2 else 0.0,
+                  coords[1], coords[0], props.get('place', ''), ts_iso, epoch_ms, props.get('sig', 0)))
+            count += 1
+        conn.commit()
+        conn.close()
+        return jsonify({"status": "success", "count": count})
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+
 # =========================
 # SOCKET.IO EVENTS
 # =========================
 @socketio.on('connect', namespace='/dashboard')
 def handle_connect():
+    if not session.get("logged_in"):
+        return False
     global TOTAL_CONNECTIONS_EVER
     CONNECTED_CLIENTS.add(request.sid)
     TOTAL_CONNECTIONS_EVER += 1
     socketio.emit('warnings_update', CACHED_WARNINGS, to=request.sid, namespace='/dashboard')
     # Broadcast updated client count to all
     socketio.emit('client_count', {'current': len(CONNECTED_CLIENTS), 'total': TOTAL_CONNECTIONS_EVER}, namespace='/dashboard')
+    # Instantly replay latest device telemetry to the newly connected instance
+    for did, pl in LATEST_DEVICES.items():
+        socketio.emit('sensor_update', {'device_id': did, 'payload': pl}, to=request.sid, namespace='/dashboard')
 
 @socketio.on('disconnect', namespace='/dashboard')
 def handle_disconnect():
@@ -2768,10 +2916,12 @@ def handle_disconnect():
 # STARTUP
 # =========================
 if __name__ == "__main__":
+    preload_latest_devices()
+    vers_seismic.start(db_connect)
     stop_event = Event()
     socketio.start_background_task(mqtt_thread, stop_event)
     try:
-        print("Starting VERS System (Flask + SocketIO + Gemini AI)")
+        print("Starting VERS System (Flask + SocketIO + handbook retrieval)")
         print(f"Server will run on http://{FLASK_HOST}:{FLASK_PORT}")
         socketio.run(app, host=FLASK_HOST, port=FLASK_PORT, debug=False)
     except KeyboardInterrupt:

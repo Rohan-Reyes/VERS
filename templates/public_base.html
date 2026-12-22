@@ -9,14 +9,14 @@
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/static/icon-180.png">
 <link rel="manifest" href="/static/manifest.json">
-<link rel="stylesheet" href="/static/public.css?v=3">
+<link rel="stylesheet" href="/static/public.css?v=4">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <div class="emergency">In danger now? Call <a href="tel:911">911</a>. VERS does not dispatch responders.</div>
 <header class="masthead">
   <a class="brand" href="/"><img src="/static/icon.svg" width="40" height="40" alt="">VERS <span>Versatile Emergency Response System</span></a>
-  <nav aria-label="Main"><a href="/overview">Warnings</a><a class="cta" href="/report">Report an incident</a></nav>
+  <nav aria-label="Main"><a href="/overview">Warnings</a><a href="/dashboard">{% if logged_in %}Back to the console{% else %}Operator console{% endif %}</a><a class="cta" href="/report">Report an incident</a></nav>
 </header>
 <main id="main">{% block main %}{% endblock %}</main>
 <footer><p>VERS is a student research prototype from Taguig Science High School. It is not an official warning service. Follow PAGASA, PHIVOLCS and your local DRRM office.</p></footer>

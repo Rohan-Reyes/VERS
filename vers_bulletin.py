@@ -4,7 +4,9 @@ Names match exactly after normalisation. Anything that cannot be placed is kept 
 INFO["unmatched"], so a gap is shown instead of silently reading as "no warning".
 """
 
+import json
 import re
+import threading
 import unicodedata
 from datetime import datetime, timedelta, timezone
 
@@ -17,12 +19,24 @@ DETAILS = {
 }
 RANK = list(DETAILS)
 INFO = {"recognized": None, "issued": None, "unmatched": []}
+_BOUNDARIES = None
+_BOUNDARIES_LOCK = threading.Lock()
+
+
+def boundaries(path="static/municities.json"):
+    """Municipal boundaries, parsed once and shared by every caller."""
+    global _BOUNDARIES
+    with _BOUNDARIES_LOCK:
+        if _BOUNDARIES is None:
+            with open(path, encoding="utf-8") as handle:
+                _BOUNDARIES = json.load(handle)
+    return _BOUNDARIES
 
 # The boundary file lost every n-with-tilde; these are the affected names, plus renamed towns.
 ALIASES = {
     "doaremediostrinidad": "donaremediostrinidad", "dasmarias": "dasmarinas", "bian": "binan", "losbaos": "losbanos",
     "pearanda": "penaranda", "muoz": "munoz", "scienceofmunoz": "munoz", "kalookan": "caloocan",
-    "montalban": "rodriguez", "baliwag": "baliuag", "generalnatividad": "generalmamertonatividad",
+    "montalban": "rodriguez", "baliwag": "baliuag", "generalnatividad": "generalmamertonatividad", "bulakan": "bulacan",
 }
 MANILA = {"metromanila", "metropolitanmanila", "ncr", "nationalcapitalregion", "ncrnationalcapitalregion"}
 

@@ -12,6 +12,8 @@ SCHEMA = ("CREATE TABLE IF NOT EXISTS seismic_events (id TEXT PRIMARY KEY, title
           "lat REAL, lon REAL, place TEXT, timestamp TEXT, epoch_ms INTEGER, source TEXT DEFAULT 'USGS', "
           "significance INTEGER DEFAULT 0, felt_intensity TEXT DEFAULT '')")
 
+STATE = {"last_ok": None, "every": 3600}
+
 
 def store(conn, features):
     rows = []
@@ -32,6 +34,7 @@ def store(conn, features):
 
 
 def start(db_connect, every=3600):
+    STATE["every"] = every
     def run():
         time.sleep(20)
         while True:
@@ -43,6 +46,7 @@ def start(db_connect, every=3600):
                 conn = db_connect()
                 try:
                     print(f"[SEISMIC] Stored {store(conn, features)} events")
+                    STATE["last_ok"] = time.time()
                 finally:
                     conn.close()
             except Exception as error:

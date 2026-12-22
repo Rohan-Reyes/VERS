@@ -12,7 +12,7 @@ function board(level, title, text) {
 }
 
 function render(data) {
-    for (const name of ['pagasa', 'gdacs']) {
+    for (const name of ['pagasa', 'gdacs', 'usgs']) {
         const feed = data.feeds[name];
         $(name + '-status').dataset.fresh = feed.fresh;
         set(name + '-status', !feed.updated ? 'Waiting for the first successful check'
@@ -32,9 +32,20 @@ function render(data) {
     set('bulletin', [data.bulletin.issued && 'Bulletin issued ' + time(data.bulletin.issued) + '.',
         data.bulletin.unmatched.length && 'VERS could not place: ' + data.bulletin.unmatched.join('; ') + '.'].filter(Boolean).join(' '));
     $('cyclones').replaceChildren();
-    for (const c of data.cyclones) add($('cyclones'), 'p', [c.name, c.level && c.level + ' alert', c.country].filter(Boolean).join(', '));
+    for (const c of data.cyclones) {
+        const p = add($('cyclones'), 'p', '');
+        add(p, 'strong', c.name);
+        p.append(' ' + [c.level && c.level + ' alert (GDACS)', c.strength].filter(Boolean).join('. ') + '. ');
+        add(p, 'span', c.in_par ? 'Inside the Philippine Area of Responsibility.'
+            : 'Outside PAR, about ' + c.distance_km.toLocaleString() + ' km from Metro Manila.');
+        if (c.report && /^https:\/\//.test(c.report)) {
+            p.append(' ');
+            const a = add(p, 'a', 'GDACS report');
+            a.href = c.report; a.rel = 'noopener'; a.target = '_blank';
+        }
+    }
     if (!data.cyclones.length || !data.feeds.gdacs.fresh)
-        add($('cyclones'), 'p', data.feeds.gdacs.fresh ? 'GDACS lists no current tropical cyclone.' : 'The GDACS feed is delayed, so this list may be incomplete.');
+        add($('cyclones'), 'p', data.feeds.gdacs.fresh ? 'GDACS lists no tropical cyclone inside or near PAR.' : 'The GDACS feed is delayed, so this list may be incomplete.');
 
     $('suspension').replaceChildren();
     if (data.suspension) {
@@ -44,7 +55,13 @@ function render(data) {
     } else add($('suspension'), 'p', 'No announcement recorded in VERS. Check your LGU or school.');
 
     $('quakes').replaceChildren();
-    for (const q of data.earthquakes) add($('quakes'), 'li', 'M' + Number(q.magnitude).toFixed(1) + ', ' + q.place + ', ' + time(q.epoch_ms));
+    for (const q of data.earthquakes) {
+        const li = add($('quakes'), 'li', '');
+        const a = add(li, 'a', 'M' + Number(q.magnitude).toFixed(1) + ', ' + q.place);
+        a.href = 'https://earthquake.usgs.gov/earthquakes/eventpage/' + encodeURIComponent(q.id);
+        a.rel = 'noopener'; a.target = '_blank';
+        li.append(', ' + time(q.epoch_ms));
+    }
     $('quake-section').hidden = !data.earthquakes.length;
 }
 
@@ -58,7 +75,7 @@ async function refresh() {
         for (const level of LEVELS) set('areas-' + level, 'Unknown');
         for (const id of ['cyclones', 'suspension']) { $(id).replaceChildren(); add($(id), 'p', 'Unknown, VERS cannot be reached.'); }
         $('quake-section').hidden = true;
-        for (const name of ['pagasa', 'gdacs']) { $(name + '-status').dataset.fresh = 'false'; set(name + '-status', 'Status unavailable'); }
+        for (const name of ['pagasa', 'gdacs', 'usgs']) { $(name + '-status').dataset.fresh = 'false'; set(name + '-status', 'Status unavailable'); }
     }
 }
 
